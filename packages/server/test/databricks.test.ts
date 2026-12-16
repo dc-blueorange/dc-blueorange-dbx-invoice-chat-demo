@@ -277,3 +277,28 @@ describe('deadlines and disconnects', () => {
     expect(calls).toHaveLength(1);
   });
 });
+
+describe('bearerToken / host (for the chat model)', () => {
+  const oauth = { auth: { kind: 'oauth' as const, clientId: 'id', clientSecret: 'sec' } };
+  const tokenRes = (t: string) => () => new Response(JSON.stringify({ access_token: t, expires_in: 3600 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+  it('returns the PAT, or a cached OAuth token that forceRefresh renews', async () => {
+    const pat = new DatabricksClient({ host: 'https://ws.test', auth: { kind: 'pat', token: 'pat' }, warehouse: { id: 'wh' }, timeoutS: 10 });
+    expect(pat.host).toBe('https://ws.test');
+    await expect(pat.bearerToken()).resolves.toBe('pat');
+
+    const responses = [tokenRes('t1'), tokenRes('t2')];
+    const urls: string[] = [];
+    const c = new DatabricksClient({
+      host: 'https://ws.test',
+      ...oauth,
+      warehouse: { id: 'wh' },
+      timeoutS: 10,
+      fetch: (async (url: string) => (urls.push(url), responses.shift()!())) as unknown as typeof fetch,
+    });
+    await expect(c.bearerToken()).resolves.toBe('t1');
+    await expect(c.bearerToken()).resolves.toBe('t1');
+    await expect(c.bearerToken({ forceRefresh: true })).resolves.toBe('t2');
+    expect(urls).toEqual(['https://ws.test/oidc/v1/token', 'https://ws.test/oidc/v1/token']);
+  });
+});

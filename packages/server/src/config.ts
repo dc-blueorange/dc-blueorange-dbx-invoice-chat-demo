@@ -35,6 +35,8 @@ export interface ServerConfig {
   /** If non-empty, requests whose Host header is not listed are rejected (DNS-rebinding guard). */
   allowedHosts: string[];
   port: number;
+  /** Chat about on-page data: only in databricks mode, through a Databricks-hosted model endpoint. */
+  chat: { enabled: boolean; model: string; reason?: 'mock' | 'disabled' };
 }
 
 export const DEFAULTS = {
@@ -43,6 +45,7 @@ export const DEFAULTS = {
   maxRows: 1000,
   queryTimeoutS: 30,
   port: 8000,
+  chatModel: 'databricks-claude-sonnet-5-5',
   /** logical source name → object name inside DBX_CATALOG.DBX_SCHEMA */
   sources: {
     invoices: 'v_invoice_detail',
@@ -206,7 +209,16 @@ export function loadConfig(env: Env = process.env): ServerConfig {
       .map((h) => h.trim().toLowerCase())
       .filter(Boolean),
     port: int(env.DATABRICKS_APP_PORT ?? env.PORT, 'PORT', DEFAULTS.port, 1, 65_535),
+    chat: chatConfig(env, mode),
   };
+}
+
+function chatConfig(env: Env, mode: ServerConfig['mode']): ServerConfig['chat'] {
+  const model = env.DBX_CHAT_MODEL?.trim() || DEFAULTS.chatModel;
+  if (!/^[A-Za-z0-9._-]{1,128}$/.test(model)) throw new ConfigError('DBX_CHAT_MODEL must be a serving endpoint name (letters, digits, . _ -)');
+  if (!bool(env.DBX_CHAT?.trim() || undefined, 'DBX_CHAT', true)) return { enabled: false, model, reason: 'disabled' };
+  if (mode === 'mock') return { enabled: false, model, reason: 'mock' };
+  return { enabled: true, model };
 }
 
 /** Safe-to-log summary: never includes secrets, the workspace host or the Genie space id. */
@@ -218,6 +230,7 @@ export function describeConfig(c: ServerConfig): string {
     c.warehouseId ? `warehouse: ${c.warehouseId}` : c.genieSpaceId ? 'warehouse: from Genie space' : undefined,
     `sources: ${[...c.sources.values()].map((s) => `${s.name}=${s.fqn}`).join(', ')}`,
     c.allowedHosts.length ? `allowed hosts: ${c.allowedHosts.join(', ')}` : undefined,
+    `chat: ${c.chat.enabled ? c.chat.model : `off (${c.chat.reason})`}`,
     `maxRows: ${c.maxRows}, timeout: ${c.queryTimeoutS}s, origins: ${c.allowedOrigins === '*' ? '*' : c.allowedOrigins.join(',') || 'same-origin'}`,
   ];
   return lines.filter(Boolean).join('\n  ');

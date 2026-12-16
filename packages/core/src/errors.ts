@@ -3,6 +3,11 @@ export class QueryValidationError extends Error {
   override readonly name = 'QueryValidationError';
 }
 
+/** Thrown when a chat request body is invalid. */
+export class ChatValidationError extends Error {
+  override readonly name = 'ChatValidationError';
+}
+
 /** Thrown by the client when the proxy returns an error or the request fails. */
 export class DbxError extends Error {
   override readonly name = 'DbxError';

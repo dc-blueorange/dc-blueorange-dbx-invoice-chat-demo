@@ -15,6 +15,7 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
     "@dbx-widgets/core": "workspace:*",
     "express": "^5.1.0"
   },

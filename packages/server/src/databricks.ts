@@ -114,6 +114,19 @@ export class DatabricksClient {
     return body.access_token;
   }
 
+  /** Workspace URL (normalized). Only used to build fixed endpoint URLs on the same host. */
+  get host(): string {
+    return this.opts.host;
+  }
+
+  /**
+   * A bearer token for this workspace (PAT, or a cached OAuth M2M token), for callers that talk to
+   * other workspace endpoints with their own HTTP client (e.g. model serving via the Anthropic SDK).
+   */
+  async bearerToken(opts: { forceRefresh?: boolean; deadline?: number } = {}): Promise<string> {
+    return this.token(opts.deadline ?? this.now() + 15_000, opts.forceRefresh ?? false);
+  }
+
   /** Authenticated JSON request; on 401 with OAuth, refreshes the token once and retries. */
   private async api<T>(path: string, init: RequestInit, deadline: number, retried = false): Promise<T> {
     // Only ever call relative API paths on the configured host, so the bearer token cannot be sent elsewhere.

@@ -17,10 +17,16 @@ function capRows<T>(rows: T[], cap: number, detect: boolean): { rows: T[]; trunc
   return { rows: rows.slice(0, cap), truncated: detect && rows.length > cap };
 }
 
-export function createDatabricksExecutor(config: ServerConfig, client?: DatabricksClient): Executor {
+/** The Databricks client for a databricks-mode config (shared by the executor and the chat model). */
+export function createDatabricksClient(config: ServerConfig): DatabricksClient {
   const warehouse = config.warehouseId ? { id: config.warehouseId } : config.genieSpaceId ? { genieSpaceId: config.genieSpaceId } : undefined;
   if (!config.host || !config.auth || !warehouse) throw new Error('Databricks executor requires host, auth and a warehouse (DATABRICKS_WAREHOUSE_ID or GENIE_SPACE_ID)');
-  const dbx = client ?? new DatabricksClient({ host: config.host, auth: config.auth, warehouse, timeoutS: config.queryTimeoutS });
+  return new DatabricksClient({ host: config.host, auth: config.auth, warehouse, timeoutS: config.queryTimeoutS });
+}
+
+export function createDatabricksExecutor(config: ServerConfig, client?: DatabricksClient): Executor {
+  const dbx = client ?? createDatabricksClient(config);
+  const warehouse = config.warehouseId ? { id: config.warehouseId } : { genieSpaceId: config.genieSpaceId };
   return {
     mode: 'databricks',
     async prepare() {
