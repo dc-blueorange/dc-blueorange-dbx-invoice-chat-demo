@@ -67,6 +67,8 @@ Name parts may contain letters, digits, `_` and `-`. The server backtick-quotes 
 | `DBX_ALLOWED_HOSTS` | empty | Optional `Host` header allow-list, a DNS-rebinding guard. Requests to other hosts get 421. |
 | `DBX_EXPOSE_FQN` | `false` | Include fully qualified table names in `GET /api/dbx/sources`. |
 | `DBX_STATIC_DIR` | auto | Comma list of directories served next to the API. |
+| `DBX_CHAT_MODEL` | `databricks-claude-sonnet-5-5` | Model serving endpoint for `/chat`. It must serve a Claude model; the proxy calls it through the workspace's Anthropic-compatible route (`/serving-endpoints/anthropic/v1/messages`) with the same credentials it uses for SQL. The identity needs CAN QUERY on the endpoint. |
+| `DBX_CHAT` | `true` | Set `false` to turn chat off. Chat is also off in mock mode. |
 | `PORT` | `8000` | `DATABRICKS_APP_PORT` wins when set. `pnpm dev` uses 8787. |
 
 ## Proxy API
@@ -75,9 +77,10 @@ All routes sit under `/api/dbx`.
 
 | Route | Purpose |
 |---|---|
-| `GET /health` | `{ ok, mode: "databricks" \| "mock", sources }` |
+| `GET /health` | `{ ok, mode: "databricks" \| "mock", sources, chat: { available, reason? } }`. `reason` is `mock` or `disabled`. |
 | `GET /sources` | `[{ name }]` for each logical source, plus `fqn` when `DBX_EXPOSE_FQN=true`. |
 | `POST /query` | Body is a `QuerySpec` (below). Returns `{ columns, rows, truncated }`. |
+| `POST /chat` | Body is `{ question, history?, context }` (below). Returns `{ answer, pageOnly?, refused?, truncated? }`. Never runs a query. |
 
 A `QuerySpec` is structured JSON, never SQL:
 
@@ -97,6 +100,26 @@ A `QuerySpec` is structured JSON, never SQL:
 - **Filter operators:** `=`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `like`, `is_null`, `not_null`.
 - **Validation:** identifiers must match `^[A-Za-z_][A-Za-z0-9_]*$`, and every value is sent as a named SQL parameter. Invalid specs get 400 `INVALID_QUERY`. Unknown sources get 404 `UNKNOWN_SOURCE`.
 
+### Chat requests
+
+```json
+{
+  "question": "Which account owes the most?",
+  "history": [{ "role": "user", "content": "…" }, { "role": "assistant", "content": "…" }],
+  "context": [
+    { "widget": "dbx-chart", "title": "Overdue balance by account", "columns": ["Bill to customer name", "sum of balance_due"], "rows": [["Acme", "$12,400.00"]] }
+  ]
+}
+```
+
+- `context` holds the widgets' snapshots: what each one displays, with formatted values. The components build it; you only need this to call the route yourself.
+- Limits: question up to 1,000 characters; history up to 10 turns of up to 4,000 characters each, alternating and starting with `user`; up to 100 widgets and 1,000 rows per widget; body up to 320 KB. The components trim to 30 widgets, 200 rows each and about 300 KB before sending.
+- `pageOnly: true` means the question needed data that isn't on the page. `answer` is then exactly *"I can only use the data provided on the page, so I can't run new queries or fetch other data."*
+- `refused: true` means the model declined. `truncated: true` means the answer hit the length limit.
+- Errors: 400 `INVALID_CHAT_REQUEST`, 413 `TOO_LARGE`, 429 `RATE_LIMITED`, 502 `UPSTREAM_PERMISSION`, `CHAT_MODEL_NOT_FOUND` or `CHAT_UPSTREAM`, 503 `CHAT_UNAVAILABLE` (mock mode or `DBX_CHAT=false`), 504 `TIMEOUT` (90 s).
+
+The history comes from the browser, so a caller can forge it. That gains nothing: the route still has no data beyond what the same request sends.
+
 ## Component attributes
 
 Every element accepts `endpoint`, `heading`, `theme` (`light`, `dark` or `auto`), `locale` and `currency`. List-valued attributes are comma-separated. `filters` is a JSON array of `{column, op, value}`.
@@ -108,10 +131,11 @@ Every element accepts `endpoint`, `heading`, `theme` (`light`, `dark` or `auto`)
 | `<dbx-chart>` | `source`, `type` (`bar` or `line`), `x`, `y`, `agg`, `filters`, `order-by`, `limit` (1–500, default 50), `format`, `height`. Bars sort by value, largest first. Line charts without `order-by` show the latest `limit` x values, oldest on the left. |
 | `<dbx-invoice-list>` | `source`, `status`, `customer`, `filters`, `page-size`, `column-map` (JSON), `selected` |
 | `<dbx-invoice-detail>` | `invoice-id`, `source`, `lines-source`, `column-map`, `line-column-map`, `for` (the id of a `dbx-invoice-list` to follow) |
+| `<dbx-chat>` | `placeholder`, `scope` (a CSS selector; the chat reads dbx widgets under it, default the whole document, not inside other shadow roots). Methods: `ask(question)`, `clear()`, `collectSnapshots()`; property `history`. |
 
 **Formats:** `auto`, `number`, `integer`, `currency`, `percent`, `date`, `text`.
 
-**Events:** `dbx-load`, `dbx-error`, `dbx-row-click` and `dbx-invoice-select` (with `detail = { invoiceId, invoice }`).
+**Events:** `dbx-load`, `dbx-error`, `dbx-row-click`, `dbx-invoice-select` (with `detail = { invoiceId, invoice }`) and `dbx-chat-answer` (with `detail = { question, response }`).
 
 **Theming:** set CSS custom properties on the element or on an ancestor: `--dbx-accent`, `--dbx-series-1`, `--dbx-surface`, `--dbx-subtle`, `--dbx-text`, `--dbx-muted`, `--dbx-border`, `--dbx-grid`, `--dbx-radius`, `--dbx-font`, `--dbx-good`, `--dbx-warning`, `--dbx-critical` and `--dbx-table-max-height`.
 
@@ -120,6 +144,7 @@ The React components take the same options as props. Wrap them in `<DbxProvider 
 - Hyphenated names become camelCase: `pageSize`, `orderBy`, `linesSource`.
 - `filters` is an array, `formats` is an object (`{ amount: 'currency' }`), and `orderBy` takes a string or an `OrderBy[]`.
 - `column-map` becomes `columns` and `line-column-map` becomes `lineColumns`, both objects.
+- `DbxChat` reads the components inside the same `DbxProvider` (there is no `scope`) and takes an `onAnswer(question, response)` callback. `useDbxSnapshots()` returns what it would send; `useDbxSnapshot(snapshot)` lets a custom component add its own.
 - On `DbxInvoiceList`, `selected` becomes `selectedId` plus an `onSelect(invoiceId, invoice)` callback. On `DbxInvoiceDetail`, `invoice-id` becomes `invoiceId` (there is no `for`; pass the selected id down).
 
 ### Invoice column mapping

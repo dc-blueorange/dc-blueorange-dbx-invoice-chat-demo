@@ -12,7 +12,8 @@
     "start": "PORT=${PORT:-8787} tsx src/main.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "build": "tsc -p tsconfig.json"
+    "build": "tsc -p tsconfig.json",
+    "chat:eval": "tsx scripts/chat-eval.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.22.0",

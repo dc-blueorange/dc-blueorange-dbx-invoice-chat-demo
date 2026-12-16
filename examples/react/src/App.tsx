@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { DbxChart, DbxInvoiceDetail, DbxInvoiceList, DbxKpi, DbxTable, type Filter } from '@dbx-widgets/react';
+import { DbxChart, DbxChat, DbxInvoiceDetail, DbxInvoiceList, DbxKpi, DbxTable, type Filter } from '@dbx-widgets/react';
 
 // Status values and AR rules follow the dbx_demos.invoices data (see the Genie space's instructions):
 // open AR = balance_due > 0, past due = status 'Overdue'.
@@ -59,6 +59,11 @@ export function App() {
           columns={['payment_date', 'payment_reference', 'invoice_id', 'payment_method', 'amount']}
           formats={{ amount: 'currency', payment_date: 'date', invoice_id: 'text' }}
         />
+      </section>
+
+      <section>
+        {/* Answers come only from what the components above are showing; the chat never runs a query. */}
+        <DbxChat heading="Ask about this page" />
       </section>
     </main>
   );

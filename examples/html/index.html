@@ -68,6 +68,10 @@
       columns="payment_date,payment_reference,invoice_id,payment_method,amount"
       order-by="payment_date desc" page-size="8" formats="amount:currency,invoice_id:text"></dbx-table>
 
+    <h2>Ask about this page</h2>
+    <!-- Answers come only from what the widgets above are showing; the chat never runs a query. -->
+    <dbx-chat heading="Ask about this page" scope="main"></dbx-chat>
+
     <details>
       <summary>How this page is built</summary>
       <pre>&lt;script src="/dbx-widgets.js" data-endpoint="/api/dbx"&gt;&lt;/script&gt;
@@ -81,10 +85,15 @@
 &lt;dbx-invoice-list id="invoices"&gt;&lt;/dbx-invoice-list&gt;
 &lt;dbx-invoice-detail for="invoices"&gt;&lt;/dbx-invoice-detail&gt;
 
-&lt;dbx-table source="payments" order-by="payment_date desc" page-size="8"&gt;&lt;/dbx-table&gt;</pre>
+&lt;dbx-table source="payments" order-by="payment_date desc" page-size="8"&gt;&lt;/dbx-table&gt;
+
+&lt;dbx-chat heading="Ask about this page" scope="main"&gt;&lt;/dbx-chat&gt;</pre>
       <p>The proxy maps <code>source="invoices"</code> to a Unity Catalog table or view using env vars
         (default <code>dbx_demos.invoices.v_invoice_detail</code>; override with <code>DBX_CATALOG</code>, <code>DBX_SCHEMA</code>,
         <code>DBX_SOURCE_INVOICES</code>, …). The browser never sees credentials or SQL.</p>
+      <p><code>&lt;dbx-chat&gt;</code> sends the rows the widgets are showing to the proxy's <code>/chat</code> route, which asks a
+        Databricks-hosted Claude model. It cannot run queries: questions that need other data get
+        "I can only use the data provided on the page".</p>
     </details>
   </main>
 
