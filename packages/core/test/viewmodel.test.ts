@@ -180,6 +180,8 @@ describe('chart', () => {
     expect(monthly.map((p) => p.label)).toEqual(['Jan 2025', 'Feb 2025']);
     const daily = chartPoints(result([['month', 'DATE'], ['v', 'INT']], [['2025-01-31', 1], ['2025-02-01', 2]]), cfg, { locale: 'en-US' });
     expect(daily.map((p) => p.label)).toEqual(['Jan 31, 2025', 'Feb 1, 2025']);
+    const ntz = chartPoints(result([['month', 'TIMESTAMP_NTZ'], ['v', 'INT']], [['2025-01-01T00:00:00.000', 1], ['2025-02-01 00:00:00', 2]]), cfg, { locale: 'en-US' });
+    expect(ntz.map((p) => p.label)).toEqual(['Jan 2025', 'Feb 2025']);
     const text = chartPoints(result([['month', 'STRING'], ['v', 'INT']], [['2025-01-01T00:00:00.000Z', 1]]), cfg);
     expect(text[0]!.label).toBe('2025-01-01T00:00:00.000Z');
   });

@@ -62,7 +62,7 @@ Name parts may contain letters, digits, `_` and `-`. The server backtick-quotes 
 |---|---|---|
 | `DBX_MOCK` | `auto` | `auto`: live when fully configured, otherwise mock (the startup log says why). `true`: always mock. `false`: require live config and exit if it is incomplete. |
 | `DBX_MAX_ROWS` | `1000` | Hard row cap per query (maximum 10000). Responses report `truncated: true` when it is hit. |
-| `DBX_QUERY_TIMEOUT_S` | `30` | Per-query deadline, 5–600 s. The server cancels the statement on timeout or client disconnect. |
+| `DBX_QUERY_TIMEOUT_S` | `30` | Per-query deadline, 5–600 s. The server cancels the statement on timeout or client disconnect. With `GENIE_SPACE_ID`, the one-time warehouse lookup has its own 15 s deadline, which is not counted here. |
 | `DBX_ALLOWED_ORIGINS` | empty | CORS. Empty means same-origin only. Otherwise a comma list of origins, or `*`. |
 | `DBX_ALLOWED_HOSTS` | empty | Optional `Host` header allow-list, a DNS-rebinding guard. Requests to other hosts get 421. |
 | `DBX_EXPOSE_FQN` | `false` | Include fully qualified table names in `GET /api/dbx/sources`. |

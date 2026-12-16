@@ -50,7 +50,9 @@ const server = app.listen(config.port, () => {
   // Warm up (e.g. resolve the warehouse from the Genie space) so problems show at startup, not on first query.
   executor.prepare?.().then(
     (status) => console.info(`[dbx-widgets] ${status}`),
-    (err: Error) => console.warn(`[dbx-widgets] warning: could not prepare Databricks access: ${err.message}`),
+    // Log only the error code and status: Databricks messages can quote ids this log promises not to print.
+    (err: { code?: string; httpStatus?: number }) =>
+      console.warn(`[dbx-widgets] warning: could not prepare Databricks access (${err.code ?? 'ERROR'}${err.httpStatus ? `, HTTP ${err.httpStatus}` : ''})`),
   );
 });
 server.on('error', (err: NodeJS.ErrnoException) => {

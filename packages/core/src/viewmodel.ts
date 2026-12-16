@@ -238,7 +238,9 @@ function utcDate(value: Scalar): Date | null {
     if (m && value.length === 10) return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
   }
   if (typeof value !== 'string' && typeof value !== 'number') return null;
-  const d = new Date(value);
+  // A timestamp without an offset (TIMESTAMP_NTZ) is wall-clock time: read it as UTC, not browser-local.
+  const text = typeof value === 'string' && DATE_PART.test(value) && !/(Z|[+-]\d{2}:?\d{2})$/i.test(value) ? `${value.replace(' ', 'T')}Z` : value;
+  const d = new Date(text);
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
