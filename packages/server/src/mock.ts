@@ -31,14 +31,50 @@ function compare(a: Scalar, b: Scalar): number | null {
   return sa === sb ? 0 : sa < sb ? -1 : 1;
 }
 
-function likeToRegExp(pattern: string): RegExp {
-  let re = '';
-  for (const ch of pattern) {
-    if (ch === '%') re += '.*';
-    else if (ch === '_') re += '.';
-    else re += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+type LikeToken = { kind: 'any' } | { kind: 'one' } | { kind: 'lit'; ch: string };
+
+function likeTokens(pattern: string): LikeToken[] {
+  const out: LikeToken[] = [];
+  const chars = Array.from(pattern);
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i]!;
+    if (ch === '\\' && i + 1 < chars.length) out.push({ kind: 'lit', ch: chars[++i]! });
+    else if (ch === '%') {
+      if (out.at(-1)?.kind !== 'any') out.push({ kind: 'any' });
+    } else if (ch === '_') out.push({ kind: 'one' });
+    else out.push({ kind: 'lit', ch });
   }
-  return new RegExp(`^${re}$`, 's');
+  return out;
+}
+
+/**
+ * SQL LIKE (case-sensitive, `\\` escapes) without regular expressions: a greedy matcher with a single
+ * backtrack point, O(value × pattern) worst case, so hostile patterns cannot hang the event loop.
+ */
+export function likeMatch(value: string, pattern: string): boolean {
+  const v = Array.from(value);
+  const t = likeTokens(pattern);
+  let vi = 0;
+  let ti = 0;
+  let starT = -1;
+  let starV = 0;
+  while (vi < v.length) {
+    const tok = t[ti];
+    if (tok && (tok.kind === 'one' || (tok.kind === 'lit' && tok.ch === v[vi]))) {
+      vi++;
+      ti++;
+    } else if (tok?.kind === 'any') {
+      starT = ti++;
+      starV = vi;
+    } else if (starT >= 0) {
+      ti = starT + 1;
+      vi = ++starV;
+    } else {
+      return false;
+    }
+  }
+  while (t[ti]?.kind === 'any') ti++;
+  return ti === t.length;
 }
 
 export interface MockResult {
@@ -68,7 +104,7 @@ export function executeMock(spec: QuerySpec, table: SampleTable): MockResult {
         case 'in':
           return (f.value as Scalar[]).some((x) => compare(v, x) === 0);
         case 'like':
-          return v !== null && likeToRegExp(String(f.value)).test(String(v));
+          return v !== null && likeMatch(String(v), String(f.value));
         default: {
           const c = compare(v, f.value as Scalar);
           if (c === null) return false;
@@ -177,7 +213,8 @@ function sortRows(rows: Scalar[][], order: { i: number; desc: boolean }[]): Scal
 
 /** Sample table for a logical source name, or a NO_SAMPLE_DATA error. */
 export function sampleFor(source: string): SampleTable {
-  const t = sampleTables()[source];
+  const tables = sampleTables();
+  const t = Object.hasOwn(tables, source) ? tables[source] : undefined;
   if (!t) throw new MockQueryError(`No sample data for source '${source}' in mock mode`, 'NO_SAMPLE_DATA');
   return t;
 }

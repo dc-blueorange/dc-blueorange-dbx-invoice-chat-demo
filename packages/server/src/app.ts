@@ -39,9 +39,14 @@ export function toApiError(err: unknown): ApiError {
     if (err.code === 'CANCELLED') return { status: 499, code: 'CANCELLED', message: 'The query was cancelled' };
     return { status: 502, code: 'UPSTREAM_ERROR', message: 'The data query failed' };
   }
+  if ((err as { name?: string })?.name === 'AbortError') return { status: 499, code: 'CANCELLED', message: 'The query was cancelled' };
   const e = err as { type?: string; status?: number };
   if (e?.type === 'entity.too.large') return { status: 413, code: 'TOO_LARGE', message: 'Request body too large' };
   if (e?.type === 'entity.parse.failed') return { status: 400, code: 'INVALID_JSON', message: 'Request body is not valid JSON' };
+  // Other body-parser client errors (unsupported charset/encoding, etc.)
+  if (e?.type && typeof e.status === 'number' && e.status >= 400 && e.status < 500) {
+    return { status: e.status === 415 ? 415 : 400, code: 'BAD_REQUEST', message: 'Malformed request body' };
+  }
   return { status: 500, code: 'INTERNAL', message: 'Internal server error' };
 }
 
@@ -56,6 +61,17 @@ export function createApp(opts: AppOptions): express.Express {
   const base = opts.basePath ?? '/api/dbx';
   const app = express();
   app.disable('x-powered-by');
+
+  // DNS-rebinding guard: when DBX_ALLOWED_HOSTS is set, only serve requests addressed to those hosts.
+  if (config.allowedHosts.length) {
+    const allowed = new Set(config.allowedHosts);
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      const host = (req.headers.host ?? '').toLowerCase();
+      const hostname = host.replace(/:\d+$/, '');
+      if (allowed.has(host) || allowed.has(hostname)) return next();
+      res.status(421).json({ error: 'Misdirected request', code: 'HOST_NOT_ALLOWED' });
+    });
+  }
 
   const api = express.Router();
 

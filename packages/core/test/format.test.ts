@@ -107,3 +107,13 @@ describe('scales', () => {
     expect(bandScale(0, [0, 100]).step).toBe(0);
   });
 });
+
+describe('coerceRows precision', () => {
+  it('keeps unsafe integers and long decimals as exact strings', () => {
+    const cols = [{ name: 'a', type: 'BIGINT' }, { name: 'b', type: 'DECIMAL(38,18)' }, { name: 'c', type: 'DECIMAL(10,2)' }, { name: 'd', type: 'DOUBLE' }];
+    expect(coerceRows(cols, [['9007199254740993', '12345678901234567.123456789012345678', '-0012.50', '12345678901234567890']])).toEqual([
+      ['9007199254740993', '12345678901234567.123456789012345678', -12.5, 12345678901234567890],
+    ]);
+    expect(coerceRows([{ name: 'a', type: 'LONG' }], [['9007199254740991']])).toEqual([[9007199254740991]]);
+  });
+});

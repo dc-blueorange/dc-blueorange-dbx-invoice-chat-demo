@@ -184,3 +184,39 @@ describe('Databricks executor', () => {
     expect(() => createDatabricksExecutor(loadConfig({}))).toThrow(/requires/);
   });
 });
+
+describe('deadlines and disconnects', () => {
+  it('never hands the caller signal to fetch; a disconnect during the POST still cancels the statement', async () => {
+    const ac = new AbortController();
+    const { c, calls } = client([
+      () => {
+        ac.abort(); // client goes away while the POST is in flight
+        return json({ statement_id: 's7', status: { state: 'RUNNING' } });
+      },
+      () => json({}),
+    ]);
+    await expect(c.execute('SELECT 1', [], { maxRows: 10, signal: ac.signal })).rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(calls[0]!.init.signal).not.toBe(ac.signal);
+    expect(calls[0]!.init.signal).toBeInstanceOf(AbortSignal);
+    expect(calls.map((x) => x.url)).toEqual(['https://ws.test/api/2.0/sql/statements', 'https://ws.test/api/2.0/sql/statements/s7/cancel']);
+  });
+
+  it('maps fetch timeouts and network failures', async () => {
+    const { c } = client([() => { throw Object.assign(new Error('t'), { name: 'TimeoutError' }); }]);
+    await expect(c.execute('SELECT 1', [], { maxRows: 1 })).rejects.toMatchObject({ code: 'TIMEOUT' });
+    const { c: c2 } = client([() => { throw new TypeError('fetch failed'); }]);
+    await expect(c2.execute('SELECT 1', [], { maxRows: 1 })).rejects.toMatchObject({ code: 'NETWORK' });
+  });
+
+  it('stops reading chunks when the caller disconnects', async () => {
+    const ac = new AbortController();
+    const { c, calls } = client([
+      () => {
+        ac.abort();
+        return json({ statement_id: 's', status: { state: 'SUCCEEDED' }, manifest: MANIFEST, result: { data_array: [['a', '1']], next_chunk_internal_link: '/api/2.0/sql/statements/s/result/chunks/1' } });
+      },
+    ]);
+    await expect(c.execute('SELECT 1', [], { maxRows: 10, signal: ac.signal })).rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(calls).toHaveLength(1);
+  });
+});

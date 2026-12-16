@@ -98,3 +98,13 @@ describe('buildSql', () => {
     });
   });
 });
+
+describe('parameter types for large numbers', () => {
+  it('uses DOUBLE for integers beyond the safe range', () => {
+    const q = build({ source: 'invoices', filters: [{ column: 'a', op: '=', value: 1e21 }, { column: 'b', op: '=', value: 9007199254740991 }] });
+    expect(q.parameters).toEqual([
+      { name: 'p0', value: '1e+21', type: 'DOUBLE' },
+      { name: 'p1', value: '9007199254740991', type: 'BIGINT' },
+    ]);
+  });
+});

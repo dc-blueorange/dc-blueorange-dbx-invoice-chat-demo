@@ -1,6 +1,6 @@
 import { rowsToObjects, sampleTables, type QueryResult, type QuerySpec } from '@dbx-widgets/core';
 import { describe, expect, it } from 'vitest';
-import { createMockExecutor, executeMock, loadConfig, MockQueryError, sampleFor } from '../src/index.js';
+import { createMockExecutor, executeMock, likeMatch, loadConfig, MockQueryError, sampleFor } from '../src/index.js';
 
 const table = {
   columns: [
@@ -113,5 +113,44 @@ describe('mock executor', () => {
     const byStatus = Object.fromEntries(rowsToObjects(res).map((r) => [r.status, r.bal]));
     expect(byStatus.PAID).toBe(0);
     expect(byStatus.PAST_DUE as number).toBeGreaterThan(0);
+  });
+});
+
+describe('likeMatch (linear-time LIKE)', () => {
+  it.each([
+    ['Acme', 'A%', true],
+    ['Acme', 'a%', false],
+    ['Acme', '%cm%', true],
+    ['Acme', 'A_me', true],
+    ['Acme', 'A_e', false],
+    ['', '%', true],
+    ['', '_', false],
+    ['50%', '50\\%', true],
+    ['500', '50\\%', false],
+    ['a_b', 'a\\_b', true],
+    ['axb', 'a\\_b', false],
+    ['abcabc', '%abc', true],
+    ['aaab', '%a%b', true],
+  ])('%j LIKE %j = %s', (value, pattern, expected) => {
+    expect(likeMatch(value, pattern)).toBe(expected);
+  });
+
+  it('does not backtrack catastrophically on hostile patterns', () => {
+    const value = 'a'.repeat(5000);
+    const t0 = performance.now();
+    expect(likeMatch(value, '%%%%%%%%%%%%%%%%%%%%a%a%a%a%a%a%a%a%\u0001')).toBe(false);
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
+
+  it('hostile LIKE through the mock executor over sample data stays fast', () => {
+    const t0 = performance.now();
+    executeMock({ source: 'invoice_lines', filters: [{ column: 'description', op: 'like', value: `${'%'.repeat(2000)}\u0001` }] }, sampleFor('invoice_lines'));
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
+
+  it('sampleFor ignores prototype keys', () => {
+    for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+      expect(() => sampleFor(name)).toThrow(expect.objectContaining({ code: 'NO_SAMPLE_DATA' }));
+    }
   });
 });

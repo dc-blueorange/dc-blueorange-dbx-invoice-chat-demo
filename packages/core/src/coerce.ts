@@ -5,6 +5,14 @@ const NUMERIC_TYPES = new Set([
   'FLOAT', 'REAL', 'DOUBLE', 'DECIMAL', 'NUMERIC', 'DEC',
 ]);
 
+const INTEGER_TYPES = new Set(['BYTE', 'TINYINT', 'SHORT', 'SMALLINT', 'INT', 'INTEGER', 'LONG', 'BIGINT']);
+
+/** Significant digits of a plain decimal string ("-000123.4500" → 7). */
+function significantDigits(s: string): number {
+  const digits = s.replace(/[^0-9]/g, '').replace(/^0+/, '');
+  return digits.length;
+}
+
 /** Normalize a Databricks type name/text: "decimal(18,2)" → "DECIMAL". */
 export function baseType(type: string | undefined): string {
   return (type ?? '').trim().toUpperCase().replace(/[(<].*$/, '').trim();
@@ -24,7 +32,12 @@ function coerceValue(value: unknown, type: string): Scalar {
   if (isNumericType(type)) {
     if (typeof value === 'number') return value;
     const n = Number(value);
-    return typeof value === 'string' && value.trim() !== '' && Number.isFinite(n) ? n : String(value);
+    if (typeof value !== 'string' || value.trim() === '' || !Number.isFinite(n)) return String(value);
+    // Never silently lose precision: big integers and long decimals stay as exact strings.
+    const t = baseType(type);
+    if (INTEGER_TYPES.has(t) && !Number.isSafeInteger(n)) return value;
+    if ((t === 'DECIMAL' || t === 'NUMERIC' || t === 'DEC') && significantDigits(value) > 15) return value;
+    return n;
   }
   if (baseType(type) === 'BOOLEAN') {
     if (typeof value === 'boolean') return value;

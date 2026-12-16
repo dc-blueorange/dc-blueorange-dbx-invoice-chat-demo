@@ -113,3 +113,17 @@ describe('loadConfig', () => {
     expect(normalizeHost('http://localhost:1234')).toBe('http://localhost:1234');
   });
 });
+
+describe('loadConfig hardening', () => {
+  it('rejects plain-http workspace hosts except localhost', () => {
+    expect(() => loadConfig({ DATABRICKS_HOST: 'http://adb-1.azuredatabricks.net' })).toThrow(/https/);
+    expect(loadConfig({ DATABRICKS_HOST: 'http://localhost:9999' }).host).toBe('http://localhost:9999');
+    expect(() => loadConfig({ DATABRICKS_HOST: 'https://not a host' })).toThrow(ConfigError);
+  });
+
+  it('caps DBX_MAX_ROWS at 10000 and parses DBX_ALLOWED_HOSTS', () => {
+    expect(() => loadConfig({ DBX_MAX_ROWS: '10001' })).toThrow(ConfigError);
+    expect(loadConfig({}).allowedHosts).toEqual([]);
+    expect(loadConfig({ DBX_ALLOWED_HOSTS: 'Widgets.Example.com, localhost:8000' }).allowedHosts).toEqual(['widgets.example.com', 'localhost:8000']);
+  });
+});

@@ -72,18 +72,37 @@ export class DatabricksClient {
     this.now = opts.now ?? Date.now;
   }
 
-  private async token(forceRefresh = false): Promise<string> {
+  /**
+   * fetch with a hard deadline. The caller's AbortSignal is deliberately NOT passed to fetch: a client
+   * disconnect is handled in execute() by cancelling the statement, so warehouse work is never orphaned.
+   */
+  private async send(url: string, init: RequestInit, deadline: number): Promise<Response> {
+    const remaining = Math.max(1, Math.round(deadline - this.now()));
+    try {
+      return await this.fetchImpl(url, { ...init, signal: AbortSignal.timeout(remaining) });
+    } catch (err) {
+      const name = (err as { name?: string }).name;
+      if (name === 'TimeoutError' || name === 'AbortError') throw new DatabricksError(`Query exceeded ${this.opts.timeoutS}s`, 'TIMEOUT');
+      throw new DatabricksError(`Network error contacting Databricks: ${(err as Error).message ?? String(err)}`, 'NETWORK');
+    }
+  }
+
+  private async token(deadline: number, forceRefresh = false): Promise<string> {
     const { auth, host } = this.opts;
     if (auth.kind === 'pat') return auth.token;
     if (!forceRefresh && this.cachedToken && this.now() < this.cachedToken.exp - 60_000) return this.cachedToken.token;
-    const res = await this.fetchImpl(`${host}/oidc/v1/token`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Basic ${Buffer.from(`${auth.clientId}:${auth.clientSecret}`).toString('base64')}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
+    const res = await this.send(
+      `${host}/oidc/v1/token`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${auth.clientId}:${auth.clientSecret}`).toString('base64')}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: 'grant_type=client_credentials&scope=all-apis',
       },
-      body: 'grant_type=client_credentials&scope=all-apis',
-    });
+      deadline,
+    );
     if (!res.ok) throw new DatabricksError(`OAuth token request failed (${res.status})`, 'AUTH_FAILED', res.status);
     const body = (await res.json()) as { access_token: string; expires_in: number };
     this.cachedToken = { token: body.access_token, exp: this.now() + body.expires_in * 1000 };
@@ -91,17 +110,18 @@ export class DatabricksClient {
   }
 
   /** Authenticated JSON request; on 401 with OAuth, refreshes the token once and retries. */
-  private async api<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
+  private async api<T>(path: string, init: RequestInit, deadline: number, retried = false): Promise<T> {
     // Only ever call relative API paths on the configured host, so the bearer token cannot be sent elsewhere.
     if (!path.startsWith('/api/2.0/')) throw new DatabricksError(`Refusing non-API path: ${path}`, 'BAD_RESPONSE');
     const url = `${this.opts.host}${path}`;
-    const res = await this.fetchImpl(url, {
-      ...init,
-      headers: { Authorization: `Bearer ${await this.token(retried)}`, 'Content-Type': 'application/json', ...(init.headers as Record<string, string>) },
-    });
+    const res = await this.send(
+      url,
+      { ...init, headers: { Authorization: `Bearer ${await this.token(deadline, retried)}`, 'Content-Type': 'application/json', ...(init.headers as Record<string, string>) } },
+      deadline,
+    );
     if (res.status === 401 && this.opts.auth.kind === 'oauth' && !retried) {
       this.cachedToken = null;
-      return this.api<T>(path, init, true);
+      return this.api<T>(path, init, deadline, true);
     }
     if (!res.ok) {
       let code = `HTTP_${res.status}`;
@@ -118,9 +138,10 @@ export class DatabricksClient {
     return (await res.json()) as T;
   }
 
+  /** Best-effort cancel with its own short deadline (it often runs after the query deadline has passed). */
   private async cancel(statementId: string): Promise<void> {
     try {
-      await this.api(`/api/2.0/sql/statements/${encodeURIComponent(statementId)}/cancel`, { method: 'POST' });
+      await this.api(`/api/2.0/sql/statements/${encodeURIComponent(statementId)}/cancel`, { method: 'POST' }, this.now() + 5000);
     } catch {
       /* best effort */
     }
@@ -128,20 +149,24 @@ export class DatabricksClient {
 
   async execute(sql: string, parameters: StatementParameter[], opts: ExecuteOptions): Promise<StatementRows> {
     const deadline = this.now() + this.opts.timeoutS * 1000;
-    let resp = await this.api<StatementResponse>('/api/2.0/sql/statements', {
-      method: 'POST',
-      signal: opts.signal,
-      body: JSON.stringify({
-        warehouse_id: this.opts.warehouseId,
-        statement: sql,
-        parameters,
-        wait_timeout: waitTimeout(this.opts.timeoutS),
-        on_wait_timeout: 'CONTINUE',
-        disposition: 'INLINE',
-        format: 'JSON_ARRAY',
-        row_limit: opts.maxRows + 1,
-      }),
-    });
+    const cancelled = () => new DatabricksError('Query cancelled', 'CANCELLED');
+    let resp = await this.api<StatementResponse>(
+      '/api/2.0/sql/statements',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          warehouse_id: this.opts.warehouseId,
+          statement: sql,
+          parameters,
+          wait_timeout: waitTimeout(this.opts.timeoutS),
+          on_wait_timeout: 'CONTINUE',
+          disposition: 'INLINE',
+          format: 'JSON_ARRAY',
+          row_limit: opts.maxRows + 1,
+        }),
+      },
+      deadline,
+    );
 
     let delay = 500;
     while (RUNNING.has(resp.status?.state ?? '')) {
@@ -149,12 +174,12 @@ export class DatabricksClient {
       if (!id) throw new DatabricksError('Statement response missing statement_id', 'BAD_RESPONSE');
       if (opts.signal?.aborted || this.now() >= deadline) {
         await this.cancel(id);
-        if (opts.signal?.aborted) throw new DatabricksError('Query cancelled', 'CANCELLED');
+        if (opts.signal?.aborted) throw cancelled();
         throw new DatabricksError(`Query exceeded ${this.opts.timeoutS}s`, 'TIMEOUT');
       }
       await this.sleep(Math.min(delay, Math.max(0, deadline - this.now())));
       delay = Math.min(delay * 1.5, 2000);
-      resp = await this.api<StatementResponse>(`/api/2.0/sql/statements/${encodeURIComponent(id)}`, { signal: opts.signal });
+      resp = await this.api<StatementResponse>(`/api/2.0/sql/statements/${encodeURIComponent(id)}`, {}, deadline);
     }
 
     const state = resp.status?.state;
@@ -170,7 +195,8 @@ export class DatabricksClient {
     const rows: unknown[][] = [...(resp.result?.data_array ?? [])];
     let next = resp.result?.next_chunk_internal_link;
     while (next && rows.length <= opts.maxRows) {
-      const chunk = await this.api<ResultChunk>(next, { signal: opts.signal });
+      if (opts.signal?.aborted) throw cancelled();
+      const chunk = await this.api<ResultChunk>(next, {}, deadline);
       rows.push(...(chunk.data_array ?? []));
       next = chunk.next_chunk_internal_link;
     }

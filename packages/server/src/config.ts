@@ -30,6 +30,8 @@ export interface ServerConfig {
   /** '*' = any origin; [] = same-origin only. */
   allowedOrigins: '*' | string[];
   exposeFqn: boolean;
+  /** If non-empty, requests whose Host header is not listed are rejected (DNS-rebinding guard). */
+  allowedHosts: string[];
   port: number;
 }
 
@@ -88,9 +90,20 @@ function int(value: string | undefined, where: string, fallback: number, min: nu
   return n;
 }
 
+/** Add https:// when no scheme is given. Plain http is only accepted for localhost (credentials would travel in cleartext). */
 export function normalizeHost(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
-  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  const url = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new ConfigError(`DATABRICKS_HOST: '${raw}' is not a valid URL`);
+  }
+  if (parsed.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)) {
+    throw new ConfigError('DATABRICKS_HOST must use https:// (http is only allowed for localhost)');
+  }
+  return url;
 }
 
 /**
@@ -178,10 +191,14 @@ export function loadConfig(env: Env = process.env): ServerConfig {
     catalog,
     schema,
     sources,
-    maxRows: int(env.DBX_MAX_ROWS, 'DBX_MAX_ROWS', DEFAULTS.maxRows, 1, 100_000),
+    maxRows: int(env.DBX_MAX_ROWS, 'DBX_MAX_ROWS', DEFAULTS.maxRows, 1, 10_000),
     queryTimeoutS: int(env.DBX_QUERY_TIMEOUT_S, 'DBX_QUERY_TIMEOUT_S', DEFAULTS.queryTimeoutS, 5, 600),
     allowedOrigins,
     exposeFqn: bool(env.DBX_EXPOSE_FQN, 'DBX_EXPOSE_FQN', false),
+    allowedHosts: (val('DBX_ALLOWED_HOSTS') ?? '')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
     port: int(env.DATABRICKS_APP_PORT ?? env.PORT, 'PORT', DEFAULTS.port, 1, 65_535),
   };
 }
@@ -194,6 +211,7 @@ export function describeConfig(c: ServerConfig): string {
     c.auth ? `auth: ${c.auth.kind}` : undefined,
     c.warehouseId ? `warehouse: ${c.warehouseId}` : undefined,
     `sources: ${[...c.sources.values()].map((s) => `${s.name}=${s.fqn}`).join(', ')}`,
+    c.allowedHosts.length ? `allowed hosts: ${c.allowedHosts.join(', ')}` : undefined,
     `maxRows: ${c.maxRows}, timeout: ${c.queryTimeoutS}s, origins: ${c.allowedOrigins === '*' ? '*' : c.allowedOrigins.join(',') || 'same-origin'}`,
   ];
   return lines.filter(Boolean).join('\n  ');

@@ -51,7 +51,8 @@ export function buildSql(spec: QuerySpec, source: SourceConfig, maxRows: number)
   const param = (v: Exclude<Scalar, null>): string => {
     const name = `p${parameters.length}`;
     const type: StatementParameter['type'] =
-      typeof v === 'boolean' ? 'BOOLEAN' : typeof v === 'number' ? (Number.isInteger(v) ? 'BIGINT' : 'DOUBLE') : 'STRING';
+      typeof v === 'boolean' ? 'BOOLEAN' : typeof v === 'number' ? (Number.isSafeInteger(v) ? 'BIGINT' : 'DOUBLE') : 'STRING';
+    // Note: integers beyond 2^53 cannot be represented exactly in JSON numbers; send them as strings.
     parameters.push({ name, value: String(v), type });
     return `:${name}`;
   };

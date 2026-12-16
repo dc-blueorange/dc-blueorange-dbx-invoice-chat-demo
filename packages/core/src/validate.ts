@@ -28,7 +28,7 @@ export const DEFAULT_LIMITS: ValidationLimits = {
   maxColumns: 100,
   maxFilters: 50,
   maxLimit: 100_000,
-  maxOffset: 10_000_000,
+  maxOffset: 100_000,
 };
 
 const SPEC_KEYS = new Set(['source', 'select', 'aggregates', 'groupBy', 'filters', 'orderBy', 'limit', 'offset']);
@@ -153,16 +153,18 @@ export function validateQuerySpec(input: unknown, limits: Partial<ValidationLimi
   if (groupBy.length > 0 && aggregates.length === 0) fail('groupBy requires at least one aggregate');
 
   if (aggregates.length > 0) {
-    const grouped = new Set(groupBy);
+    // Databricks identifiers are case-insensitive, so compare lower-cased names.
+    const lc = (s: string) => s.toLowerCase();
+    const grouped = new Set(groupBy.map(lc));
     for (const col of spec.select ?? []) {
-      if (!grouped.has(col)) fail(`select column '${col}' must appear in groupBy when aggregating`);
+      if (!grouped.has(lc(col))) fail(`select column '${col}' must appear in groupBy when aggregating`);
     }
-    const outputs = new Set([...groupBy, ...aggregates.map((a) => a.as)]);
-    const aliases = aggregates.map((a) => a.as);
-    if (new Set(aliases).size !== aliases.length) fail('aggregate aliases must be unique');
-    for (const alias of aliases) if (grouped.has(alias)) fail(`aggregate alias '${alias}' collides with a groupBy column`);
+    const aliases = aggregates.map((a) => lc(a.as));
+    if (new Set(aliases).size !== aliases.length) fail('aggregate aliases must be unique (case-insensitive)');
+    for (const a of aggregates) if (grouped.has(lc(a.as))) fail(`aggregate alias '${a.as}' collides with a groupBy column`);
+    const outputs = new Set([...grouped, ...aliases]);
     for (const o of spec.orderBy ?? []) {
-      if (!outputs.has(o.column)) fail(`orderBy '${o.column}' must be a groupBy column or aggregate alias`);
+      if (!outputs.has(lc(o.column))) fail(`orderBy '${o.column}' must be a groupBy column or aggregate alias`);
     }
   }
   return spec;

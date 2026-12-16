@@ -75,3 +75,16 @@ describe('validateQuerySpec', () => {
     expect(() => validateQuerySpec({ source: 's', filters: [{ column: 'a', op: 'in', value: [1, 2, 3] }] }, { maxInList: 2 })).toThrow(/exceeds 2/);
   });
 });
+
+describe('validateQuerySpec: case-insensitive names and caps', () => {
+  it('treats identifiers case-insensitively like Databricks', () => {
+    expect(() => validateQuerySpec({ source: 's', select: ['region'], groupBy: ['Region'], aggregates: [{ fn: 'count', as: 'n' }] })).not.toThrow();
+    expect(() => validateQuerySpec({ source: 's', groupBy: ['g'], aggregates: [{ fn: 'count', as: 'Total' }, { fn: 'count', as: 'total' }] })).toThrow(/unique/);
+    expect(() => validateQuerySpec({ source: 's', groupBy: ['region'], aggregates: [{ fn: 'count', as: 'Region' }] })).toThrow(/collides/);
+    expect(() => validateQuerySpec({ source: 's', groupBy: ['g'], aggregates: [{ fn: 'count', as: 'N' }], orderBy: [{ column: 'n' }] })).not.toThrow();
+  });
+
+  it('caps offset at 100k by default', () => {
+    expect(() => validateQuerySpec({ source: 's', offset: 100_001 })).toThrow(/offset/);
+  });
+});

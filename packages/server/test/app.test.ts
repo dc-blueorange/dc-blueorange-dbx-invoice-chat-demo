@@ -155,3 +155,28 @@ describe('static files', () => {
     expect((await fetch(`${base}/api/dbx/health`)).status).toBe(200);
   });
 });
+
+describe('hardening', () => {
+  it('rejects requests for hosts outside DBX_ALLOWED_HOSTS (DNS rebinding)', async () => {
+    const base = await start({ DBX_ALLOWED_HOSTS: 'widgets.example.com' });
+    const res = await fetch(`${base}/api/dbx/health`);
+    expect(res.status).toBe(421);
+    expect(await res.json()).toMatchObject({ code: 'HOST_NOT_ALLOWED' });
+    await new Promise<void>((r) => server!.close(() => r()));
+    const ok = await start({ DBX_ALLOWED_HOSTS: '127.0.0.1' });
+    expect((await fetch(`${ok}/api/dbx/health`)).status).toBe(200);
+  });
+
+  it('rejects oversized offsets', async () => {
+    const base = await start();
+    const res = await post(`${base}/api/dbx/query`, { source: 'invoices', offset: 5_000_000 });
+    expect(res.status).toBe(400);
+  });
+
+  it('maps aborts and body-parser client errors without 500s', () => {
+    expect(toApiError(Object.assign(new Error('x'), { name: 'AbortError' }))).toMatchObject({ status: 499, code: 'CANCELLED' });
+    expect(toApiError(Object.assign(new Error('x'), { type: 'charset.unsupported', status: 415 }))).toMatchObject({ status: 415, code: 'BAD_REQUEST' });
+    expect(toApiError(Object.assign(new Error('x'), { type: 'encoding.unsupported', status: 415 }))).toMatchObject({ status: 415 });
+    expect(toApiError(new DatabricksError('net', 'NETWORK'))).toMatchObject({ status: 502, code: 'UPSTREAM_ERROR' });
+  });
+});
