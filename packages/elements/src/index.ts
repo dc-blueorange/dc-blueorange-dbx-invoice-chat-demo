@@ -1,13 +1,14 @@
 import { createClient, getClient, type DbxClient, type DbxClientOptions } from '@dbx-widgets/core';
 import { define } from './base.js';
 import { DbxChart } from './chart.js';
+import { DbxChat } from './chat.js';
 import { DbxInvoiceDetail } from './invoice-detail.js';
 import { DbxInvoiceList } from './invoice-list.js';
 import { DbxKpi } from './kpi.js';
 import { DbxTable } from './table.js';
 
 export { DbxElement } from './base.js';
-export { DbxTable, DbxKpi, DbxChart, DbxInvoiceList, DbxInvoiceDetail };
+export { DbxTable, DbxKpi, DbxChart, DbxInvoiceList, DbxInvoiceDetail, DbxChat };
 export { createClient, getClient };
 export type { DbxClient, DbxClientOptions };
 
@@ -41,6 +42,7 @@ export const ELEMENTS = {
   'dbx-chart': DbxChart,
   'dbx-invoice-list': DbxInvoiceList,
   'dbx-invoice-detail': DbxInvoiceDetail,
+  'dbx-chat': DbxChat,
 } as const;
 
 for (const [name, ctor] of Object.entries(ELEMENTS)) define(name, ctor);
@@ -52,5 +54,6 @@ declare global {
     'dbx-chart': DbxChart;
     'dbx-invoice-list': DbxInvoiceList;
     'dbx-invoice-detail': DbxInvoiceDetail;
+    'dbx-chat': DbxChat;
   }
 }

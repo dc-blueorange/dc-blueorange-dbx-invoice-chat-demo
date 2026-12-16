@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   appendTurns,
+  chatAvailability,
+  CHAT_MESSAGES,
   CHAT_LIMITS,
   ChatValidationError,
   chartSnapshot,
@@ -173,5 +175,20 @@ describe('client.chat', () => {
     const err = await client.chat!({ question: 'q', history: [], context: [] }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(DbxError);
     expect(err).toMatchObject({ status: 503, code: 'CHAT_UNAVAILABLE' });
+  });
+});
+
+describe('chatAvailability', () => {
+  const health = (chat?: object) => ({ ok: true, mode: 'databricks' as const, sources: [], ...(chat ? { chat } : {}) });
+  it.each([
+    ['available', health({ available: true }), true, { available: true }],
+    ['mock', health({ available: false, reason: 'mock' }), true, { available: false, message: CHAT_MESSAGES.mock, retry: false }],
+    ['disabled', health({ available: false, reason: 'disabled' }), true, { available: false, message: CHAT_MESSAGES.disabled, retry: false }],
+    ['no reason', health({ available: false }), true, { available: false, message: CHAT_MESSAGES.server, retry: false }],
+    ['old server', health(), true, { available: false, message: CHAT_MESSAGES.server, retry: false }],
+    ['health failed', null, true, { available: false, message: CHAT_MESSAGES.unreachable, retry: true }],
+    ['client without chat', health({ available: true }), false, { available: false, message: CHAT_MESSAGES.client, retry: false }],
+  ])('%s', (_n, h, hasChat, expected) => {
+    expect(chatAvailability(h as never, hasChat as boolean)).toEqual(expected);
   });
 });

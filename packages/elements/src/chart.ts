@@ -1,8 +1,10 @@
 import {
   chartGeometry,
   chartPoints,
+  chartSnapshot,
   chartSpec,
   formatValue,
+  humanize,
   isFormat,
   parseAgg,
   parseFilters,
@@ -125,6 +127,16 @@ export class DbxChart extends DbxElement {
     const cfg = this.config();
     const fmt = this.valueFormat();
     const fmtOpts = this.formatOptions;
+    const yLabelText = cfg.agg ? `${cfg.agg}${cfg.y ? ` of ${cfg.y}` : ''}` : (cfg.y ?? 'value');
+    this.setSnapshot(
+      chartSnapshot({
+        title: this.attr('heading'),
+        type: cfg.type,
+        xLabel: humanize(cfg.x),
+        yLabel: yLabelText,
+        points: this.points.map((p) => ({ label: p.label, text: formatValue(p.value, fmt, fmtOpts) })),
+      }),
+    );
     const toggle = h(
       'div',
       { class: 'toolbar' },

@@ -1,4 +1,4 @@
-import { EMPTY_VALUE, formatValue, isFormat, kpiSpec, kpiValue, parseAgg, parseFilters } from '@dbx-widgets/core';
+import { EMPTY_VALUE, formatValue, isFormat, kpiSnapshot, kpiSpec, kpiValue, parseAgg, parseFilters } from '@dbx-widgets/core';
 import { COMMON_ATTRIBUTES, DbxElement } from './base.js';
 import { h } from './dom.js';
 
@@ -44,6 +44,7 @@ export class DbxKpi extends DbxElement {
         this.value === null ? h('div', { class: 'hint' }, 'No data') : null,
       ),
     );
+    this.setSnapshot(kpiSnapshot({ label: this.attr('label'), title: this.attr('heading'), text: this.value === null ? 'No data' : text }));
   }
 
   /** The KPI renders `label` (or `heading`) itself, so the card heading stays hidden. */

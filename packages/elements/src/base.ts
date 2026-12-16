@@ -1,4 +1,4 @@
-import { getClient, isAbortError, type DbxClient, type QueryResult, type QuerySpec } from '@dbx-widgets/core';
+import { emptySnapshot, getClient, isAbortError, type DbxClient, type QueryResult, type QuerySpec, type WidgetSnapshot } from '@dbx-widgets/core';
 import { h } from './dom.js';
 import { baseStyles } from './styles.js';
 
@@ -23,6 +23,7 @@ export abstract class DbxElement extends HTMLElementBase {
   #controller: AbortController | undefined;
   #scheduled = false;
   #hasRendered = false;
+  #snapshot: WidgetSnapshot | null = null;
 
   static styles = '';
 
@@ -114,7 +115,22 @@ export abstract class DbxElement extends HTMLElementBase {
     return result;
   }
 
+  /**
+   * What this widget is showing right now, for `<dbx-chat>`: formatted values as the user sees them.
+   * Null while it has nothing to show (first load, or an error). A widget showing an empty-state
+   * message reports that message with no rows, so stale data never outlives what is on screen.
+   */
+  snapshot(): WidgetSnapshot | null {
+    return this.#snapshot;
+  }
+
+  /** Subclasses call this after rendering data. */
+  protected setSnapshot(snapshot: WidgetSnapshot | null): void {
+    this.#snapshot = snapshot;
+  }
+
   protected renderState(kind: 'loading' | 'error' | 'empty', message: string): void {
+    this.#snapshot = kind === 'empty' ? emptySnapshot(this.localName, this.headingText() ?? undefined, message) : null;
     this.content.replaceChildren(h('div', { class: `state ${kind}`, part: `state ${kind}`, role: kind === 'error' ? 'alert' : null }, message));
   }
 

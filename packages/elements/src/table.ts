@@ -7,8 +7,10 @@ import {
   parseIntAttr,
   parseList,
   parseOrderBy,
+  tableSnapshot,
   tableSpec,
   tableView,
+  humanize,
   type ColumnInfo,
   type Scalar,
   type TableConfig,
@@ -18,7 +20,7 @@ import {
 } from '@dbx-widgets/core';
 import { COMMON_ATTRIBUTES, DbxElement } from './base.js';
 import { h } from './dom.js';
-import { renderTable } from './render-table.js';
+import { renderTable, tableCells } from './render-table.js';
 
 const CONFIG_ATTRIBUTES = new Set(['source', 'columns', 'filters', 'order-by', 'page-size', 'status', 'customer', 'column-map']);
 
@@ -115,6 +117,22 @@ export class DbxTable extends DbxElement {
       renderCell: (c, v) => this.renderCell(c, v),
       caption: this.attr('heading') ?? this.attr('source'),
     });
+    const labels = this.labels();
+    const cells = tableCells({ columns: view.columns, rows: view.rows, formats, labels, hidden: this.hiddenColumns(cfg), ...this.formatOptions });
+    this.setSnapshot(
+      tableSnapshot({
+        widget: this.localName,
+        title: this.attr('heading'),
+        columns: cells.columns,
+        rows: cells.rows,
+        page: view.page,
+        pageSize: cfg.pageSize ?? DEFAULT_PAGE_SIZE,
+        hasMore: view.hasMore,
+        sort: this.state.sort ?? cfg.orderBy?.[0] ?? null,
+        filters: cfg.filters,
+        label: (col) => labels?.[col] ?? humanize(col),
+      }),
+    );
     const nodes: Node[] = [view.empty ? h('div', { class: 'state empty', part: 'state empty' }, 'No more rows') : table];
     if (view.hasPrev || view.hasMore) nodes.push(this.renderPager(view));
     if (view.truncated) nodes.push(h('div', { class: 'notice', role: 'note' }, 'Results were truncated at the server row limit.'));

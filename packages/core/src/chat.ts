@@ -1,5 +1,5 @@
 import { ChatValidationError } from './errors.js';
-import type { Filter, OrderBy } from './types.js';
+import type { Filter, HealthInfo, OrderBy } from './types.js';
 
 /**
  * Chat about the data shown on the page. Widgets describe what they have rendered as a
@@ -276,4 +276,26 @@ export function invoiceSnapshot(opts: {
 /** A widget showing an empty-state message instead of data. */
 export function emptySnapshot(widget: string, title: string | undefined, message: string): WidgetSnapshot {
   return { widget, ...(title ? { title } : {}), summary: message, columns: [], rows: [] };
+}
+
+// ---------------------------------------------------------------- availability (shared UI wording)
+
+export const CHAT_MESSAGES = {
+  mock: 'Chat needs a Databricks model endpoint; it is not available in mock mode.',
+  disabled: 'Chat is turned off on this server.',
+  server: "Chat isn't available on this server.",
+  client: "Chat isn't available with this client.",
+  unreachable: 'Chat is unavailable right now.',
+} as const;
+
+/**
+ * Whether the chat can be used, and if not the message to show, from the proxy's /health response.
+ * `health` null means the health check itself failed.
+ */
+export function chatAvailability(health: HealthInfo | null, clientHasChat: boolean): { available: true } | { available: false; message: string; retry: boolean } {
+  if (!clientHasChat) return { available: false, message: CHAT_MESSAGES.client, retry: false };
+  if (!health) return { available: false, message: CHAT_MESSAGES.unreachable, retry: true };
+  if (health.chat?.available) return { available: true };
+  const reason = health.chat?.reason;
+  return { available: false, message: reason === 'mock' ? CHAT_MESSAGES.mock : reason === 'disabled' ? CHAT_MESSAGES.disabled : CHAT_MESSAGES.server, retry: false };
 }

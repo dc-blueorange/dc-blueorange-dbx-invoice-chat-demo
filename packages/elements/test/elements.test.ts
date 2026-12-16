@@ -13,13 +13,13 @@ const never = () => new Promise<never>(() => {});
 const XSS = '<img src=x onerror="window.__pwned=1">';
 
 describe('registration', () => {
-  it('defines all five elements once', () => {
+  it('defines all six elements once', () => {
     expect(customElements.get('dbx-table')).toBe(DbxTable);
     expect(customElements.get('dbx-kpi')).toBe(DbxKpi);
     expect(customElements.get('dbx-chart')).toBe(DbxChart);
     expect(customElements.get('dbx-invoice-list')).toBe(DbxInvoiceList);
     expect(customElements.get('dbx-invoice-detail')).toBe(DbxInvoiceDetail);
-    expect(Object.keys(ELEMENTS)).toHaveLength(5);
+    expect(Object.keys(ELEMENTS)).toHaveLength(6);
   });
 
   it('re-importing does not throw', async () => {

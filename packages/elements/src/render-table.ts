@@ -65,3 +65,16 @@ export function renderTable(o: RenderTableOptions): HTMLDivElement {
   const table = h('table', { part: 'table' }, o.caption ? h('caption', { class: 'sr-only' }, o.caption) : null, h('thead', {}, headRow), body);
   return h('div', { class: 'scroll' }, table);
 }
+
+/**
+ * The table's visible columns and cells as text, exactly as renderTable displays them
+ * (same hidden columns, labels and formats). Used for chat snapshots.
+ */
+export function tableCells(o: Pick<RenderTableOptions, 'columns' | 'rows' | 'formats' | 'labels' | 'hidden' | 'locale' | 'currency'>): { columns: string[]; rows: string[][] } {
+  const visible = o.columns.map((c, i) => ({ c, i })).filter(({ c }) => !o.hidden?.has(c.name));
+  const fmtOpts = { locale: o.locale, currency: o.currency };
+  return {
+    columns: visible.map(({ c }) => o.labels?.[c.name] ?? humanize(c.name)),
+    rows: o.rows.map((row) => visible.map(({ c, i }) => formatValue(row[i] ?? null, columnFormat(c, o.formats), fmtOpts))),
+  };
+}
