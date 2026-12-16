@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: complete
 approved:
 gate-iterations: 2
 user-approved: false
