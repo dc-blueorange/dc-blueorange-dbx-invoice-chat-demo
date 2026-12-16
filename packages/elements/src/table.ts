@@ -17,10 +17,11 @@ import {
   type TableState,
   type TableView,
   type ValueFormat,
+  tableCells,
 } from '@dbx-widgets/core';
 import { COMMON_ATTRIBUTES, DbxElement } from './base.js';
 import { h } from './dom.js';
-import { renderTable, tableCells } from './render-table.js';
+import { renderTable } from './render-table.js';
 
 const CONFIG_ATTRIBUTES = new Set(['source', 'columns', 'filters', 'order-by', 'page-size', 'status', 'customer', 'column-map']);
 

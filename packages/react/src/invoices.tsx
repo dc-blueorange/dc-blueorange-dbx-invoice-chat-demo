@@ -9,14 +9,18 @@ import {
   invoiceLineLabels,
   invoiceLineColumns,
   invoiceListTable,
+  invoiceSnapshot,
+  emptySnapshot,
+  tableCells,
   statusToken,
   type Filter,
   type InvoiceColumns,
   type InvoiceLineColumns,
   type Scalar,
+  type WidgetSnapshot,
 } from '@dbx-widgets/core';
 import { useMemo } from 'react';
-import { useDbxQuery } from './context.js';
+import { useDbxQuery, useDbxSnapshot } from './context.js';
 import { DataTable } from './DataTable.js';
 import { PagedTable } from './DbxTable.js';
 import { Frame, StateMessage, type CommonProps } from './frame.js';
@@ -51,6 +55,7 @@ export function DbxInvoiceList({ source, status, customer, filters, pageSize, co
       hidden={c.id !== c.number ? new Set([c.id]) : undefined}
       wrap={new Set([c.customer])}
       emptyMessage="No invoices found"
+      widget="dbx-invoice-list"
       renderCell={(col, value) => (col.name === c.status && value !== null ? <StatusBadge value={value} /> : undefined)}
       isSelected={selectedId == null ? undefined : (row, cols) => String(row[cols.findIndex((x) => x.name === c.id)]) === String(selectedId)}
       onRowClick={onSelect ? (row) => onSelect(row[c.id] ?? null, row) : undefined}
@@ -78,13 +83,19 @@ export function DbxInvoiceDetail({ invoiceId, source, linesSource, columns, line
   const loading = header.loading || lines.loading;
 
   let body;
-  if (!specs) body = <StateMessage kind="empty">Select an invoice to see its details</StateMessage>;
+  let snapshot: WidgetSnapshot | null = null;
+  if (!specs) {
+    body = <StateMessage kind="empty">Select an invoice to see its details</StateMessage>;
+    snapshot = emptySnapshot('dbx-invoice-detail', common.heading, 'Select an invoice to see its details');
+  }
   else if (header.error || lines.error) body = <StateMessage kind="error">{(header.error ?? lines.error)!.message}</StateMessage>;
   else if (!header.data || !lines.data) body = <StateMessage kind="loading">Loading…</StateMessage>;
   else {
     const view = invoiceDetailView(header.data, lines.data);
-    if (!view.found) body = <StateMessage kind="empty">Invoice {id} was not found</StateMessage>;
-    else {
+    if (!view.found) {
+      body = <StateMessage kind="empty">Invoice {id} was not found</StateMessage>;
+      snapshot = emptySnapshot('dbx-invoice-detail', common.heading, `Invoice ${id} was not found`);
+    } else {
       const inv = view.invoice;
       const formats = invoiceFormats(c, l);
       const fmt = (col: string) => formatValue(inv[col] ?? null, formats[col] ?? 'auto', fmtOpts);
@@ -94,6 +105,19 @@ export function DbxInvoiceDetail({ invoiceId, source, linesSource, columns, line
         ['Total', c.amount],
         ['Balance due', c.balance],
       ];
+      const number = String(inv[c.number] ?? inv[c.id] ?? id);
+      const status = inv[c.status];
+      const lineCells = tableCells({ columns: view.lines.columns, rows: view.lines.rows, formats, labels: invoiceLineLabels(l), hidden: new Set([l.line]), ...fmtOpts });
+      snapshot = invoiceSnapshot({
+        title: common.heading ?? `Invoice ${number}`,
+        fields: [
+          ['Invoice', number],
+          ...(status != null ? [['Status', String(status)] as [string, string]] : []),
+          ...([['Customer', c.customer], ...fields] as [string, string][]).filter(([, col]) => col in inv).map(([label, col]) => [label, fmt(col)] as [string, string]),
+        ],
+        lineColumns: lineCells.columns,
+        lines: lineCells.rows,
+      });
       body = (
         <>
           <div className="dbx-inv-head">
@@ -130,6 +154,7 @@ export function DbxInvoiceDetail({ invoiceId, source, linesSource, columns, line
       );
     }
   }
+  useDbxSnapshot(snapshot);
   return (
     <Frame {...common} busy={loading}>
       {body}

@@ -1,8 +1,11 @@
 import {
   chartGeometry,
   chartPoints,
+  chartSnapshot,
   chartSpec,
+  emptySnapshot,
   formatValue,
+  humanize,
   parseOrderBy,
   type AggFn,
   type ChartConfig,
@@ -12,9 +15,10 @@ import {
   type Filter,
   type OrderBy,
   type ValueFormat,
+  type WidgetSnapshot,
 } from '@dbx-widgets/core';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useDbxQuery } from './context.js';
+import { useDbxQuery, useDbxSnapshot } from './context.js';
 import { DataTable } from './DataTable.js';
 import { Frame, StateMessage, useSpec, type CommonProps } from './frame.js';
 
@@ -85,6 +89,14 @@ export function DbxChart({ source, type = 'bar', x, y, agg, filters, orderBy, li
   const [ref, width] = useWidth();
   const fmtOpts = { locale: common.locale, currency: common.currency };
   const yLabel = cfg?.agg ? `${cfg.agg}${cfg.y ? ` of ${cfg.y}` : ''}` : (cfg?.y ?? 'value');
+
+  const snapshot: WidgetSnapshot | null =
+    configError || error || !data
+      ? null
+      : !points.length
+        ? emptySnapshot('dbx-chart', common.heading, 'No data')
+        : chartSnapshot({ title: common.heading, type, xLabel: humanize(x), yLabel, points: points.map((p) => ({ label: p.label, text: formatValue(p.value, format, fmtOpts) })) });
+  useDbxSnapshot(snapshot);
 
   let body;
   if (configError || error) body = <StateMessage kind="error">{(configError ?? error)!.message}</StateMessage>;

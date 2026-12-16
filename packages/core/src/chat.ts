@@ -1,5 +1,7 @@
 import { ChatValidationError } from './errors.js';
-import type { Filter, HealthInfo, OrderBy } from './types.js';
+import { formatValue, humanize, type ValueFormat } from './format.js';
+import type { ColumnInfo, Filter, HealthInfo, OrderBy, Scalar } from './types.js';
+import { columnFormat } from './viewmodel.js';
 
 /**
  * Chat about the data shown on the page. Widgets describe what they have rendered as a
@@ -200,6 +202,27 @@ export function validateChatRequest(body: unknown): ChatRequest {
 }
 
 // ---------------------------------------------------------------- snapshot builders
+
+/**
+ * A table's visible columns and cells as text, exactly as the table components display them
+ * (same hidden columns, labels and formats).
+ */
+export function tableCells(o: {
+  columns: ColumnInfo[];
+  rows: Scalar[][];
+  formats?: Record<string, ValueFormat>;
+  labels?: Record<string, string>;
+  hidden?: Set<string>;
+  locale?: string;
+  currency?: string;
+}): { columns: string[]; rows: string[][] } {
+  const visible = o.columns.map((c, i) => ({ c, i })).filter(({ c }) => !o.hidden?.has(c.name));
+  const fmtOpts = { locale: o.locale, currency: o.currency };
+  return {
+    columns: visible.map(({ c }) => o.labels?.[c.name] ?? humanize(c.name)),
+    rows: o.rows.map((row) => visible.map(({ c, i }) => formatValue(row[i] ?? null, columnFormat(c, o.formats), fmtOpts))),
+  };
+}
 // Shared by the Web Components and React packages so both describe a widget identically.
 // Inputs are display-ready (already formatted the way the widget renders them).
 

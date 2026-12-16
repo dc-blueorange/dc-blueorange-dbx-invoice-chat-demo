@@ -1,9 +1,28 @@
-import { createClient, getClient, isAbortError, type DbxClient, type QueryResult, type QuerySpec } from '@dbx-widgets/core';
+import { createClient, getClient, isAbortError, type DbxClient, type QueryResult, type QuerySpec, type WidgetSnapshot } from '@dbx-widgets/core';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+
+/** What each mounted component is displaying, for <DbxChat>. Insertion order = mount order. */
+export class SnapshotRegistry {
+  readonly #entries = new Map<object, WidgetSnapshot>();
+  set(owner: object, snapshot: WidgetSnapshot | null): void {
+    if (snapshot) this.#entries.set(owner, snapshot);
+    else this.#entries.delete(owner);
+  }
+  delete(owner: object): void {
+    this.#entries.delete(owner);
+  }
+  list(): WidgetSnapshot[] {
+    return [...this.#entries.values()];
+  }
+}
+
+/** Used by components rendered outside any DbxProvider. */
+const defaultRegistry = new SnapshotRegistry();
 
 interface DbxContextValue {
   client: DbxClient;
   injectStyles: boolean;
+  snapshots: SnapshotRegistry;
 }
 
 const DbxContext = createContext<DbxContextValue | null>(null);
@@ -19,8 +38,11 @@ export interface DbxProviderProps {
 }
 
 export function DbxProvider({ endpoint, client, injectStyles = true, children }: DbxProviderProps) {
+  // The registry outlives client/endpoint changes so components keep their registrations.
+  const snapshots = useRef<SnapshotRegistry>(null as unknown as SnapshotRegistry);
+  if (!snapshots.current) snapshots.current = new SnapshotRegistry();
   const value = useMemo<DbxContextValue>(
-    () => ({ client: client ?? createClient({ endpoint }), injectStyles }),
+    () => ({ client: client ?? createClient({ endpoint }), injectStyles, snapshots: snapshots.current }),
     [client, endpoint, injectStyles],
   );
   return <DbxContext.Provider value={value}>{children}</DbxContext.Provider>;
@@ -29,6 +51,28 @@ export function DbxProvider({ endpoint, client, injectStyles = true, children }:
 /** The client from the nearest DbxProvider, or a shared default client. */
 export function useDbxClient(): DbxClient {
   return useContext(DbxContext)?.client ?? getClient();
+}
+
+/**
+ * Register what this component is displaying (null = nothing to report) so <DbxChat> in the same
+ * DbxProvider (or, without a provider, anywhere outside one) can send it as page data.
+ */
+export function useDbxSnapshot(snapshot: WidgetSnapshot | null): void {
+  const registry = useContext(DbxContext)?.snapshots ?? defaultRegistry;
+  const owner = useRef({}).current;
+  const key = snapshot ? JSON.stringify(snapshot) : null;
+  const latest = useRef(snapshot);
+  latest.current = snapshot;
+  useEffect(() => {
+    registry.set(owner, latest.current);
+  }, [registry, owner, key]);
+  useEffect(() => () => registry.delete(owner), [registry, owner]);
+}
+
+/** A getter for the snapshots of every component registered with the current provider. */
+export function useDbxSnapshots(): () => WidgetSnapshot[] {
+  const registry = useContext(DbxContext)?.snapshots ?? defaultRegistry;
+  return useCallback(() => registry.list(), [registry]);
 }
 
 export function useDbxStylesEnabled(): boolean {

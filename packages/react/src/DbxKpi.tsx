@@ -1,6 +1,6 @@
-import { EMPTY_VALUE, formatValue, kpiSpec, kpiValue, type AggFn, type Filter, type ValueFormat } from '@dbx-widgets/core';
+import { EMPTY_VALUE, formatValue, kpiSnapshot, kpiSpec, kpiValue, type AggFn, type Filter, type ValueFormat, type WidgetSnapshot } from '@dbx-widgets/core';
 import { Frame, StateMessage, useSpec, type CommonProps } from './frame.js';
-import { useDbxQuery } from './context.js';
+import { useDbxQuery, useDbxSnapshot } from './context.js';
 
 export interface DbxKpiProps extends CommonProps {
   source: string;
@@ -23,20 +23,24 @@ export function DbxKpi({ source, agg = 'count', column, filters, label, format, 
   const title = label ?? common.heading;
 
   let body;
+  let snapshot: WidgetSnapshot | null = null;
   if (configError || error) body = <StateMessage kind="error">{(configError ?? error)!.message}</StateMessage>;
   else if (!data) body = <StateMessage kind="loading">Loading…</StateMessage>;
   else {
     const value = kpiValue(data);
+    const text = value === null ? EMPTY_VALUE : formatValue(value, fmt, { locale: common.locale, currency: common.currency });
+    snapshot = kpiSnapshot({ label, title: common.heading, text: value === null ? 'No data' : text });
     body = (
       <div className="dbx-kpi">
         {title ? <div className="dbx-kpi-label">{title}</div> : null}
         <div className={`dbx-kpi-value${value === null ? ' dbx-empty' : ''}`} data-value={value ?? ''}>
-          {value === null ? EMPTY_VALUE : formatValue(value, fmt, { locale: common.locale, currency: common.currency })}
+          {text}
         </div>
         {value === null ? <div className="dbx-hint">No data</div> : null}
       </div>
     );
   }
+  useDbxSnapshot(snapshot);
   return (
     <Frame {...common} showHeading={false} busy={loading}>
       {body}

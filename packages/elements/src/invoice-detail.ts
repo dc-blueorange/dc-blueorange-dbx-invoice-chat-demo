@@ -13,11 +13,12 @@ import {
   type QueryResult,
   type Scalar,
   type ValueFormat,
+  tableCells,
 } from '@dbx-widgets/core';
 import { COMMON_ATTRIBUTES, DbxElement } from './base.js';
 import { h } from './dom.js';
 import { parseColumnMap } from './invoice-list.js';
-import { renderTable, tableCells } from './render-table.js';
+import { renderTable } from './render-table.js';
 
 /**
  * `<dbx-invoice-detail invoice-id="INV-10001">` — invoice header + line items.

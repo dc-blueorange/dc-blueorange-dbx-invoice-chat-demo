@@ -3,6 +3,10 @@ import {
   INITIAL_TABLE_STATE,
   nextSort,
   parseOrderBy,
+  emptySnapshot,
+  humanize,
+  tableCells,
+  tableSnapshot,
   tableSpec,
   tableView,
   type ColumnInfo,
@@ -12,9 +16,10 @@ import {
   type TableConfig,
   type TableState,
   type ValueFormat,
+  type WidgetSnapshot,
 } from '@dbx-widgets/core';
 import { useState, type ReactNode } from 'react';
-import { useDbxQuery } from './context.js';
+import { useDbxQuery, useDbxSnapshot } from './context.js';
 import { DataTable } from './DataTable.js';
 import { Frame, StateMessage, useSpec, type CommonProps } from './frame.js';
 
@@ -41,10 +46,12 @@ export interface TableBodyProps extends CommonProps {
   isSelected?: (row: Scalar[], columns: ColumnInfo[]) => boolean;
   renderCell?: (column: ColumnInfo, value: Scalar) => ReactNode | undefined;
   configError?: Error | null;
+  /** Widget kind reported to <DbxChat> (default "dbx-table"). */
+  widget?: string;
 }
 
 /** Shared paged/sortable table used by DbxTable and DbxInvoiceList. */
-export function PagedTable({ config, formats, labels, hidden, wrap, emptyMessage = 'No data', onRowClick, isSelected, renderCell, configError, ...common }: TableBodyProps) {
+export function PagedTable({ config, formats, labels, hidden, wrap, emptyMessage = 'No data', onRowClick, isSelected, renderCell, configError, widget = 'dbx-table', ...common }: TableBodyProps) {
   // Paging/sorting state is tied to the configuration: a new config starts again from page 1, unsorted.
   const configKey = JSON.stringify(config);
   const [stored, setStored] = useState<{ key: string; state: TableState }>({ key: configKey, state: INITIAL_TABLE_STATE });
@@ -55,13 +62,29 @@ export function PagedTable({ config, formats, labels, hidden, wrap, emptyMessage
   const { data, error, loading } = useDbxQuery(configError ? null : tableSpec(config, state));
 
   let body: ReactNode;
+  let snapshot: WidgetSnapshot | null = null;
   if (configError) body = <StateMessage kind="error">{configError.message}</StateMessage>;
   else if (error) body = <StateMessage kind="error">{error.message}</StateMessage>;
   else if (!data) body = <StateMessage kind="loading">Loading…</StateMessage>;
   else {
     const view = tableView(data, config, state);
-    if (view.empty && !view.hasPrev) body = <StateMessage kind="empty">{emptyMessage}</StateMessage>;
-    else {
+    if (view.empty && !view.hasPrev) {
+      body = <StateMessage kind="empty">{emptyMessage}</StateMessage>;
+      snapshot = emptySnapshot(widget, common.heading, emptyMessage);
+    } else {
+      const cells = tableCells({ columns: view.columns, rows: view.rows, formats, labels, hidden, locale: common.locale, currency: common.currency });
+      snapshot = tableSnapshot({
+        widget,
+        title: common.heading,
+        columns: cells.columns,
+        rows: cells.rows,
+        page: view.page,
+        pageSize: config.pageSize ?? DEFAULT_PAGE_SIZE,
+        hasMore: view.hasMore,
+        sort: state.sort ?? config.orderBy?.[0] ?? null,
+        filters: config.filters,
+        label: (col) => labels?.[col] ?? humanize(col),
+      });
       const selectedIndex = isSelected ? view.rows.findIndex((r) => isSelected(r, view.columns)) : -1;
       body = (
         <>
@@ -105,6 +128,7 @@ export function PagedTable({ config, formats, labels, hidden, wrap, emptyMessage
       );
     }
   }
+  useDbxSnapshot(snapshot);
   return (
     <Frame {...common} busy={loading}>
       {body}
