@@ -7,6 +7,8 @@ export interface RenderTableOptions {
   formats?: Record<string, ValueFormat>;
   labels?: Record<string, string>;
   hidden?: Set<string>;
+  /** Text columns allowed to wrap (e.g. long customer names) instead of widening the table. */
+  wrap?: Set<string>;
   locale?: string;
   currency?: string;
   sort?: OrderBy | null;
@@ -26,7 +28,7 @@ export function renderTable(o: RenderTableOptions): HTMLDivElement {
   for (const { c } of visible) {
     const label = o.labels?.[c.name] ?? humanize(c.name);
     const sorted = o.sort?.column === c.name ? (o.sort.dir === 'desc' ? 'descending' : 'ascending') : null;
-    const th = h('th', { scope: 'col', class: isNumericType(c.type) ? 'num' : null, 'aria-sort': sorted ?? (o.onSort ? 'none' : null) });
+    const th = h('th', { scope: 'col', class: isNumericType(c.type) && columnFormat(c, o.formats) !== 'text' ? 'num' : null, 'aria-sort': sorted ?? (o.onSort ? 'none' : null) });
     if (o.onSort) {
       th.append(h('button', { type: 'button', 'data-column': c.name, onclick: () => o.onSort!(c.name) }, label, h('span', { class: 'arrow', 'aria-hidden': 'true' })));
     } else {
@@ -55,7 +57,7 @@ export function renderTable(o: RenderTableOptions): HTMLDivElement {
       const custom = o.renderCell?.(c, value);
       const fmt = columnFormat(c, o.formats);
       const numeric = isNumericType(c.type) && fmt !== 'text';
-      tr.append(h('td', { class: numeric ? 'num' : null }, custom ?? formatValue(value, fmt, fmtOpts)));
+      tr.append(h('td', { class: numeric ? 'num' : o.wrap?.has(c.name) ? 'wrap' : null }, custom ?? formatValue(value, fmt, fmtOpts)));
     }
     body.append(tr);
   });

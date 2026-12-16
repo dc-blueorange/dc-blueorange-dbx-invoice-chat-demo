@@ -64,6 +64,7 @@ button { font: inherit; color: inherit; }
 table { border-collapse: collapse; width: 100%; font-size: 13px; }
 th, td { padding: 7px 10px; border-bottom: 1px solid var(--_border); text-align: left; white-space: nowrap; }
 tbody tr:last-child td { border-bottom: none; }
+td.wrap { white-space: normal; min-width: 12ch; }
 th { position: sticky; top: 0; background: var(--_subtle); font-weight: 600; z-index: 1; }
 th button { all: unset; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
 th[aria-sort="ascending"] .arrow::after { content: "▲"; font-size: 9px; }

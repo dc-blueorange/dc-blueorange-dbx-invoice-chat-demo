@@ -35,6 +35,7 @@ export interface TableBodyProps extends CommonProps {
   formats?: Record<string, ValueFormat>;
   labels?: Record<string, string>;
   hidden?: Set<string>;
+  wrap?: Set<string>;
   emptyMessage?: string;
   onRowClick?: (row: Record<string, Scalar>) => void;
   isSelected?: (row: Scalar[], columns: ColumnInfo[]) => boolean;
@@ -43,7 +44,7 @@ export interface TableBodyProps extends CommonProps {
 }
 
 /** Shared paged/sortable table used by DbxTable and DbxInvoiceList. */
-export function PagedTable({ config, formats, labels, hidden, emptyMessage = 'No data', onRowClick, isSelected, renderCell, configError, ...common }: TableBodyProps) {
+export function PagedTable({ config, formats, labels, hidden, wrap, emptyMessage = 'No data', onRowClick, isSelected, renderCell, configError, ...common }: TableBodyProps) {
   // Paging/sorting state is tied to the configuration: a new config starts again from page 1, unsorted.
   const configKey = JSON.stringify(config);
   const [stored, setStored] = useState<{ key: string; state: TableState }>({ key: configKey, state: INITIAL_TABLE_STATE });
@@ -73,6 +74,7 @@ export function PagedTable({ config, formats, labels, hidden, emptyMessage = 'No
               formats={formats}
               labels={labels}
               hidden={hidden}
+              wrap={wrap}
               locale={common.locale}
               currency={common.currency}
               sort={state.sort ?? config.orderBy?.[0] ?? null}

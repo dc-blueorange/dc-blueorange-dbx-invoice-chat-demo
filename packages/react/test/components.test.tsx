@@ -267,10 +267,10 @@ const INVOICES = result(INVOICE_COLS, [
   ['INV-1', '2026-0001', 'Acme', '2026-11-01', '2026-12-01', 1000, 250, 'PAST_DUE'],
   ['INV-2', '2026-0002', 'Blue', '2026-11-05', '2027-01-05', 400, 400, 'OPEN'],
 ]);
-const LINES = result([['line_number', 'INT'], ['description', 'STRING'], ['quantity', 'INT'], ['unit_price', 'DECIMAL'], ['line_amount', 'DECIMAL']], [[1, 'Subscription', 1, 600, 600]]);
+const LINES = result([['invoice_line_id', 'LONG'], ['description', 'STRING'], ['quantity', 'INT'], ['unit_price', 'DECIMAL'], ['line_total', 'DECIMAL']], [[228020, 'Subscription', 1, 600, 600]]);
 const handler = (spec: QuerySpec) => {
   const idFilter = spec.filters?.find((f) => f.column === 'invoice_id');
-  if (spec.source === 'invoice_lines') return idFilter?.value === 'INV-1' ? LINES : result([['line_number', 'INT']], []);
+  if (spec.source === 'invoice_lines') return idFilter?.value === 'INV-1' ? LINES : result([['invoice_line_id', 'LONG']], []);
   if (idFilter) return result(INVOICE_COLS, INVOICES.rows.filter((r) => r[0] === idFilter.value));
   return INVOICES;
 };
@@ -299,6 +299,9 @@ describe('DbxInvoiceList + DbxInvoiceDetail', () => {
     expect(container.querySelector('tr[aria-selected="true"]')).not.toBeNull();
     expect(screen.getByText('Subscription')).toBeTruthy();
     expect(screen.getAllByText('$250.00').length).toBeGreaterThan(0);
+    expect([...container.querySelectorAll('.dbx-lines thead th')].map((th) => th.textContent)).toEqual(['Description', 'Qty', 'Unit price', 'Amount']);
+    expect(screen.queryByText('228,020')).toBeNull();
+    expect(container.querySelector('tbody td.dbx-wrap')?.textContent).toBe('Acme');
   });
 
   it('shows not-found, no-lines, empty list and errors', async () => {

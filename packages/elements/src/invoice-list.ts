@@ -62,6 +62,10 @@ export class DbxInvoiceList extends DbxTable {
     return invoiceLabels(this.columns());
   }
 
+  protected override wrapColumns(): Set<string> {
+    return new Set([this.columns().customer]);
+  }
+
   protected override hiddenColumns(): Set<string> {
     const c = this.columns();
     // The id is fetched for selection; hide it when a separate invoice number is shown.

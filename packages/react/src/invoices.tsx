@@ -49,6 +49,7 @@ export function DbxInvoiceList({ source, status, customer, filters, pageSize, co
       formats={invoiceFormats(c)}
       labels={invoiceLabels(c)}
       hidden={c.id !== c.number ? new Set([c.id]) : undefined}
+      wrap={new Set([c.customer])}
       emptyMessage="No invoices found"
       renderCell={(col, value) => (col.name === c.status && value !== null ? <StatusBadge value={value} /> : undefined)}
       isSelected={selectedId == null ? undefined : (row, cols) => String(row[cols.findIndex((x) => x.name === c.id)]) === String(selectedId)}
@@ -117,6 +118,7 @@ export function DbxInvoiceDetail({ invoiceId, source, linesSource, columns, line
               rows={view.lines.rows}
               formats={formats}
               labels={invoiceLineLabels(l)}
+              hidden={new Set([l.line])}
               caption="Line items"
               className="dbx-lines"
               {...fmtOpts}

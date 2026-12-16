@@ -67,6 +67,10 @@ export class DbxTable extends DbxElement {
     return undefined;
   }
 
+  protected wrapColumns(): Set<string> | undefined {
+    return undefined;
+  }
+
   protected renderCell(_column: ColumnInfo, _value: Scalar): Node | null {
     return null;
   }
@@ -99,6 +103,7 @@ export class DbxTable extends DbxElement {
       formats,
       labels: this.labels(),
       hidden: this.hiddenColumns(cfg),
+      wrap: this.wrapColumns(),
       ...this.formatOptions,
       sort: this.state.sort ?? cfg.orderBy?.[0] ?? null,
       onSort: (column) => {

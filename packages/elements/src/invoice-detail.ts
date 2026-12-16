@@ -124,6 +124,8 @@ export class DbxInvoiceDetail extends DbxElement {
       rows: lines.rows,
       formats,
       labels: invoiceLineLabels(l),
+      // The line id only orders the lines; real ids are large global numbers, so it is not shown.
+      hidden: new Set([l.line]),
       ...this.formatOptions,
       caption: 'Line items',
     });

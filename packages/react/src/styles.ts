@@ -95,6 +95,7 @@ export const reactStyles = /* css */ `
 .dbx-root .dbx-inv-fields dt { color: var(--_muted); font-size: 12px; }
 .dbx-root .dbx-inv-fields dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
 .dbx-root .dbx-lines td:not(.dbx-num) { white-space: normal; }
+.dbx-root td.dbx-wrap { white-space: normal; min-width: 12ch; }
 .dbx-root .dbx-lines-title { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
 `;
 

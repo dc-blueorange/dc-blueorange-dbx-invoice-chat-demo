@@ -345,6 +345,7 @@ describe('<dbx-invoice-list>', () => {
     expect(shadow(el).querySelector('.badge.partially-paid')?.textContent).toBe('Partially Paid');
     expect(shadow(el).querySelector('.badge.written-off')?.textContent).toBe('Written Off');
     expect(shadow(el).querySelector('.badge.overdue')?.textContent).toBe('Overdue');
+    expect(shadow(el).querySelector('tbody td.wrap')?.textContent).toBe('Acme'); // long customer names wrap
   });
 
   it('emits dbx-invoice-select and highlights the row without re-querying', async () => {
@@ -371,7 +372,7 @@ describe('<dbx-invoice-list>', () => {
 });
 
 describe('<dbx-invoice-detail>', () => {
-  const LINES = result([['line_number', 'INT'], ['description', 'STRING'], ['quantity', 'INT'], ['unit_price', 'DECIMAL'], ['line_amount', 'DECIMAL']], [
+  const LINES = result([['invoice_line_id', 'LONG'], ['description', 'STRING'], ['quantity', 'INT'], ['unit_price', 'DECIMAL'], ['line_total', 'DECIMAL']], [
     [1, 'Analytics subscription', 1, 600, 600],
     [2, XSS, 2, 200, 400],
   ]);
@@ -398,6 +399,8 @@ describe('<dbx-invoice-detail>', () => {
     expect(t).toContain('Acme');
     expect(t).toContain('$250.00');
     expect(t).toContain('Line items (2)');
+    const heads = [...shadow(el).querySelectorAll('.lines thead th')].map((th) => th.textContent);
+    expect(heads).toEqual(['Description', 'Qty', 'Unit price', 'Amount']); // line id orders, not shown
     expect(shadow(el).querySelector('img')).toBeNull();
     expect(t).toContain(XSS);
   });

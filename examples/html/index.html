@@ -38,21 +38,22 @@
   <main>
     <section class="row kpis" aria-label="Key figures">
       <dbx-kpi source="invoices" agg="sum" column="balance_due" label="Open receivables" format="currency"
-        filters='[{"column":"status","op":"!=","value":"PAID"}]'></dbx-kpi>
-      <dbx-kpi source="invoices" agg="sum" column="balance_due" label="Past due" format="currency"
-        filters='[{"column":"status","op":"=","value":"PAST_DUE"}]'></dbx-kpi>
-      <dbx-kpi source="invoices" agg="count" label="Past-due invoices"
-        filters='[{"column":"status","op":"=","value":"PAST_DUE"}]'></dbx-kpi>
+        filters='[{"column":"balance_due","op":">","value":0}]'></dbx-kpi>
+      <dbx-kpi source="invoices" agg="sum" column="balance_due" label="Overdue balance" format="currency"
+        filters='[{"column":"status","op":"=","value":"Overdue"}]'></dbx-kpi>
+      <dbx-kpi source="invoices" agg="count" label="Overdue invoices"
+        filters='[{"column":"status","op":"=","value":"Overdue"}]'></dbx-kpi>
       <dbx-kpi source="invoices" agg="avg" column="total_amount" label="Average invoice" format="currency"></dbx-kpi>
     </section>
 
     <section class="row two" aria-label="Charts">
-      <dbx-chart heading="Past-due balance by customer (top 10)" source="invoices" type="bar"
-        x="customer_name" y="balance_due" agg="sum" limit="10" format="currency"
-        filters='[{"column":"status","op":"=","value":"PAST_DUE"}]'></dbx-chart>
-      <!-- invoice_month (YYYY-MM) exists in the sample data; point x at a month/date column of your own table. -->
-      <dbx-chart heading="Invoiced amount by month" source="invoices" type="line"
-        x="invoice_month" y="total_amount" agg="sum" limit="36" format="currency"></dbx-chart>
+      <!-- Who owes: the paying (bill-to) account, as in the Genie space's instructions. -->
+      <dbx-chart heading="Overdue balance by account (top 10)" source="invoices" type="bar"
+        x="bill_to_customer_name" y="balance_due" agg="sum" limit="10" format="currency"
+        filters='[{"column":"status","op":"=","value":"Overdue"}]'></dbx-chart>
+      <!-- monthly_sales → v_monthly_sales; line charts show the latest `limit` months. -->
+      <dbx-chart heading="Monthly sales incl. tax (last 24 months)" source="monthly_sales" type="line"
+        x="month" y="sales_incl_tax" limit="24" format="currency"></dbx-chart>
     </section>
 
     <h2>Invoices</h2>
@@ -64,24 +65,26 @@
 
     <h2>Any table or view</h2>
     <dbx-table heading="Recent payments" source="payments"
-      columns="payment_date,payment_id,invoice_id,customer_name,method,amount"
-      order-by="payment_date desc" page-size="8" formats="amount:currency"></dbx-table>
+      columns="payment_date,payment_reference,invoice_id,payment_method,amount"
+      order-by="payment_date desc" page-size="8" formats="amount:currency,invoice_id:text"></dbx-table>
 
     <details>
       <summary>How this page is built</summary>
       <pre>&lt;script src="/dbx-widgets.js" data-endpoint="/api/dbx"&gt;&lt;/script&gt;
 
 &lt;dbx-kpi source="invoices" agg="sum" column="balance_due" label="Open receivables" format="currency"
-  filters='[{"column":"status","op":"!=","value":"PAID"}]'&gt;&lt;/dbx-kpi&gt;
+  filters='[{"column":"balance_due","op":"&gt;","value":0}]'&gt;&lt;/dbx-kpi&gt;
 
-&lt;dbx-chart source="invoices" type="bar" x="customer_name" y="balance_due" agg="sum" limit="10"&gt;&lt;/dbx-chart&gt;
+&lt;dbx-chart source="invoices" type="bar" x="bill_to_customer_name" y="balance_due" agg="sum" limit="10"&gt;&lt;/dbx-chart&gt;
+&lt;dbx-chart source="monthly_sales" type="line" x="month" y="sales_incl_tax" limit="24"&gt;&lt;/dbx-chart&gt;
 
 &lt;dbx-invoice-list id="invoices"&gt;&lt;/dbx-invoice-list&gt;
 &lt;dbx-invoice-detail for="invoices"&gt;&lt;/dbx-invoice-detail&gt;
 
 &lt;dbx-table source="payments" order-by="payment_date desc" page-size="8"&gt;&lt;/dbx-table&gt;</pre>
       <p>The proxy maps <code>source="invoices"</code> to a Unity Catalog table or view using env vars
-        (<code>DBX_CATALOG</code>, <code>DBX_SCHEMA</code>, <code>DBX_SOURCE_INVOICES</code>, …). The browser never sees credentials or SQL.</p>
+        (default <code>dbx_demos.invoices.v_invoice_detail</code>; override with <code>DBX_CATALOG</code>, <code>DBX_SCHEMA</code>,
+        <code>DBX_SOURCE_INVOICES</code>, …). The browser never sees credentials or SQL.</p>
     </details>
   </main>
 

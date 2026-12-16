@@ -7,6 +7,8 @@ export interface DataTableProps {
   formats?: Record<string, ValueFormat>;
   labels?: Record<string, string>;
   hidden?: Set<string>;
+  /** Text columns allowed to wrap instead of widening the table. */
+  wrap?: Set<string>;
   locale?: string;
   currency?: string;
   sort?: OrderBy | null;
@@ -32,7 +34,7 @@ export function DataTable(p: DataTableProps) {
               const label = p.labels?.[c.name] ?? humanize(c.name);
               const sorted = p.sort?.column === c.name ? (p.sort.dir === 'desc' ? 'descending' : 'ascending') : p.onSort ? 'none' : undefined;
               return (
-                <th key={c.name} scope="col" className={isNumericType(c.type) ? 'dbx-num' : undefined} aria-sort={sorted}>
+                <th key={c.name} scope="col" className={isNumericType(c.type) && columnFormat(c, p.formats) !== 'text' ? 'dbx-num' : undefined} aria-sort={sorted}>
                   {p.onSort ? (
                     <button type="button" data-column={c.name} onClick={() => p.onSort!(c.name)}>
                       {label}
@@ -72,7 +74,7 @@ export function DataTable(p: DataTableProps) {
                   const fmt = columnFormat(c, p.formats);
                   const custom = p.renderCell?.(c, value);
                   return (
-                    <td key={c.name} className={isNumericType(c.type) && fmt !== 'text' ? 'dbx-num' : undefined}>
+                    <td key={c.name} className={isNumericType(c.type) && fmt !== 'text' ? 'dbx-num' : p.wrap?.has(c.name) ? 'dbx-wrap' : undefined}>
                       {custom ?? formatValue(value, fmt, fmtOpts)}
                     </td>
                   );

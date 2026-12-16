@@ -2,7 +2,12 @@
 
 All configuration lives on the proxy server (`packages/server`), in environment variables. Every variable is optional. With no Databricks settings the server runs in **mock mode** and serves deterministic sample invoice data, so the components render out of the box.
 
-Copy [`packages/server/.env.example`](../packages/server/.env.example) as a starting point. The server reads `process.env` only; it does not load `.env` files itself. Export the variables, or use `node --env-file=.env`.
+Copy [`packages/server/.env.example`](../packages/server/.env.example) as a starting point. The server reads `process.env`. To load a file, set `DBX_ENV_FILE` to its path:
+- Variables already exported in your shell win over the file.
+- A relative path resolves from the directory you ran `pnpm` in.
+- This needs Node 20.12 or newer.
+
+`pnpm dev:live` sets `DBX_ENV_FILE=invoice-chat/.env`, which reuses the local invoice-chat app's Databricks connection. That folder is not part of the repo.
 
 ## Workspace and authentication
 
@@ -12,14 +17,16 @@ Copy [`packages/server/.env.example`](../packages/server/.env.example) as a star
 | `DATABRICKS_TOKEN` | — | Personal access token. |
 | `DATABRICKS_CLIENT_ID` / `DATABRICKS_CLIENT_SECRET` | — | Service principal (OAuth M2M). The server uses this pair when `DATABRICKS_TOKEN` is not set. Databricks Apps injects both. |
 | `DATABRICKS_WAREHOUSE_ID` | — | SQL warehouse that runs the queries. |
+| `GENIE_SPACE_ID` | — | Alternative to `DATABRICKS_WAREHOUSE_ID`: the proxy reads the warehouse from this Genie space (`GET /api/2.0/genie/spaces/{id}`), as the invoice-chat app is configured. It looks it up once at startup and retries on the next query if the lookup fails. A 401/403 is reported as `UPSTREAM_PERMISSION`. |
+| `DBX_ENV_FILE` | — | Dotenv file to load first (see above). |
 
-Live mode needs a host, one form of auth, and a warehouse.
+Live mode needs a host, one form of auth, and a warehouse (`DATABRICKS_WAREHOUSE_ID` or `GENIE_SPACE_ID`). The startup log never prints the host, token or space id.
 
 ## Where the data comes from
 
 | Variable | Default | Notes |
 |---|---|---|
-| `DBX_CATALOG` | `main` | Catalog for unqualified source names. |
+| `DBX_CATALOG` | `dbx_demos` | Catalog for unqualified source names. |
 | `DBX_SCHEMA` | `invoices` | Schema for unqualified source names. |
 | `DBX_SOURCE_<NAME>` | see below | Maps the logical source `<name>` (lower-cased) to a table or view. Accepts `object`, `schema.object` or `catalog.schema.object`. |
 | `DBX_SOURCES` | — | Several mappings at once: `alias=object,alias2=schema.object`. This is the way to add new sources. |
@@ -29,11 +36,14 @@ Components ask for a **logical source** (`source="invoices"`), never a table nam
 
 | Logical source | Object (inside `DBX_CATALOG.DBX_SCHEMA`) | Used by |
 |---|---|---|
-| `invoices` | `invoices` | invoice list, invoice detail header, KPIs, charts |
-| `invoice_lines` | `invoice_line_items` | invoice detail line items |
+| `invoices` | `v_invoice_detail` (the invoices table plus customer names) | invoice list, invoice detail header, KPIs, bar chart |
+| `invoice_lines` | `invoice_lines` | invoice detail line items |
 | `customers` | `customers` | — |
-| `payments` | `payments` | — |
-| `ar_aging` | `v_ar_aging` | — |
+| `payments` | `payments` | payments table |
+| `ar_aging` | `v_ar_aging` (one row per bill-to account, buckets as columns) | — |
+| `monthly_sales` | `v_monthly_sales` (`month` is a TIMESTAMP) | monthly line chart |
+
+In mock mode each logical source serves sample rows with the same column names and types.
 
 Example: keep the defaults, point invoices at a view in another catalog, and add a new source.
 
@@ -77,7 +87,7 @@ A `QuerySpec` is structured JSON, never SQL:
   "select": ["customer_name"],
   "aggregates": [{ "fn": "sum", "column": "balance_due", "as": "balance" }],
   "groupBy": ["customer_name"],
-  "filters": [{ "column": "status", "op": "=", "value": "PAST_DUE" }],
+  "filters": [{ "column": "status", "op": "=", "value": "Overdue" }],
   "orderBy": [{ "column": "balance", "dir": "desc" }],
   "limit": 10
 }
@@ -119,11 +129,11 @@ The invoice views read these columns by default. If your table uses other names,
 | `column-map` key | Default column | | `line-column-map` key | Default column |
 |---|---|---|---|---|
 | `id` | `invoice_id` | | `invoiceId` | `invoice_id` |
-| `number` | `invoice_number` | | `line` | `line_number` |
+| `number` | `invoice_number` | | `line` | `invoice_line_id` (orders lines, not shown) |
 | `customer` | `customer_name` | | `description` | `description` |
 | `date` | `invoice_date` | | `quantity` | `quantity` |
 | `due` | `due_date` | | `unitPrice` | `unit_price` |
-| `amount` | `total_amount` | | `amount` | `line_amount` |
+| `amount` | `total_amount` | | `amount` | `line_total` (incl. tax; sums to the invoice total) |
 | `balance` | `balance_due` | | | |
 | `status` | `status` | | | |
 
@@ -133,6 +143,6 @@ The invoice views read these columns by default. If your table uses other names,
   line-column-map='{"amount":"extended_price"}'></dbx-invoice-detail>
 ```
 
-Status badges are coloured for `PAID`, `OPEN`, `PAST_DUE` (or `OVERDUE`) and `PARTIAL`, case-insensitively. Other values show a neutral badge.
+Status badges are coloured for the `dbx_demos.invoices` values: `Paid`, `Open`, `Partially Paid`, `Overdue` and `Written Off`. The older tokens `PAST_DUE` and `PARTIAL` are also recognised. Matching ignores case, and other values show a neutral badge. In this data, open AR is `balance_due > 0` and past due is `status = 'Overdue'`.
 
-The sample data also has an `invoice_month` column (`YYYY-MM`), which the example dashboards chart. A real table doesn't need it. Chart any date or month column you have, or add one in a view.
+Charts label a DATE or TIMESTAMP x axis as dates, in UTC. A series where every value is the first of a month shows as `Jan 2025`.
