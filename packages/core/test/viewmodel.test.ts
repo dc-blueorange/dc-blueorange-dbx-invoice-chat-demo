@@ -12,6 +12,7 @@ import {
   invoiceLabels,
   invoiceLineLabels,
   invoiceListTable,
+  SAMPLE_STATUSES,
   DEFAULT_INVOICE_COLUMNS,
   DEFAULT_LINE_COLUMNS,
   kpiSpec,
@@ -173,6 +174,16 @@ describe('chart', () => {
     ]);
   });
 
+  it('labels date and timestamp x values in UTC', () => {
+    const cfg = { source: 's', type: 'line' as const, x: 'month', y: 'v', orderBy: [{ column: 'month', dir: 'asc' as const }] };
+    const monthly = chartPoints(result([['month', 'TIMESTAMP'], ['v', 'DECIMAL']], [['2025-01-01T00:00:00.000Z', 1], ['2025-02-01T00:00:00.000Z', 2]]), cfg, { locale: 'en-US' });
+    expect(monthly.map((p) => p.label)).toEqual(['Jan 2025', 'Feb 2025']);
+    const daily = chartPoints(result([['month', 'DATE'], ['v', 'INT']], [['2025-01-31', 1], ['2025-02-01', 2]]), cfg, { locale: 'en-US' });
+    expect(daily.map((p) => p.label)).toEqual(['Jan 31, 2025', 'Feb 1, 2025']);
+    const text = chartPoints(result([['month', 'STRING'], ['v', 'INT']], [['2025-01-01T00:00:00.000Z', 1]]), cfg);
+    expect(text[0]!.label).toBe('2025-01-01T00:00:00.000Z');
+  });
+
   it('plots default-ordered line points oldest to newest', () => {
     const cfg = { source: 's', type: 'line' as const, x: 'm', y: 'v' };
     const pts = chartPoints(result([['m', 'STRING'], ['v', 'INT']], [['2026-03', 3], ['2026-02', 2], ['2026-01', 1]]), cfg);
@@ -223,7 +234,7 @@ describe('invoices', () => {
     expect(invoiceLabels(DEFAULT_INVOICE_COLUMNS)).toMatchObject({ invoice_number: 'Invoice #', balance_due: 'Balance', status: 'Status' });
     expect(invoiceLabels({ ...DEFAULT_INVOICE_COLUMNS, balance: 'open_amount' })).toMatchObject({ open_amount: 'Balance' });
     expect(invoiceLabels(DEFAULT_INVOICE_COLUMNS)).not.toHaveProperty('invoice_id');
-    expect(invoiceLineLabels({ ...DEFAULT_LINE_COLUMNS, unitPrice: 'price' })).toMatchObject({ line_number: '#', price: 'Unit price', line_amount: 'Amount' });
+    expect(invoiceLineLabels({ ...DEFAULT_LINE_COLUMNS, unitPrice: 'price' })).toMatchObject({ invoice_line_id: 'Line ID', price: 'Unit price', line_total: 'Amount' });
   });
 
   it('builds the invoice list table with status/customer filters and column overrides', () => {
@@ -258,28 +269,51 @@ describe('invoices', () => {
 
   it('statusToken', () => {
     expect(statusToken('PAST_DUE')).toBe('past-due');
+    expect(statusToken('Partially Paid')).toBe('partially-paid');
+    expect(statusToken('Written Off')).toBe('written-off');
     expect(statusToken(null)).toBe('');
   });
 });
 
 describe('sample data', () => {
-  it('is deterministic and internally consistent', () => {
+  const REAL_SHAPE: Record<string, [string, string][]> = {
+    invoices: [['invoice_id', 'LONG'], ['invoice_number', 'STRING'], ['customer_name', 'STRING'], ['bill_to_customer_name', 'STRING'], ['invoice_date', 'DATE'], ['due_date', 'DATE'], ['total_amount', 'DECIMAL'], ['balance_due', 'DECIMAL'], ['status', 'STRING'], ['aging_bucket', 'STRING'], ['days_past_due', 'LONG']],
+    invoice_lines: [['invoice_line_id', 'LONG'], ['invoice_id', 'LONG'], ['description', 'STRING'], ['quantity', 'LONG'], ['unit_price', 'DECIMAL'], ['line_amount', 'DECIMAL'], ['line_total', 'DECIMAL']],
+    payments: [['payment_reference', 'STRING'], ['invoice_id', 'LONG'], ['payment_date', 'DATE'], ['amount', 'DECIMAL'], ['payment_method', 'STRING']],
+    customers: [['customer_id', 'LONG'], ['customer_name', 'STRING'], ['bill_to_customer_id', 'LONG']],
+    ar_aging: [['bill_to_customer_name', 'STRING'], ['total_open', 'DECIMAL'], ['current_amt', 'DECIMAL'], ['past_due_1_30', 'DECIMAL'], ['past_due_90_plus', 'DECIMAL'], ['overdue_invoice_count', 'LONG']],
+    monthly_sales: [['month', 'TIMESTAMP'], ['invoices', 'LONG'], ['sales_excl_tax', 'DECIMAL'], ['sales_incl_tax', 'DECIMAL'], ['gross_profit', 'DECIMAL']],
+  };
+
+  it('mirrors the real dbx_demos.invoices column names and types, keyed by logical source', () => {
     const t = sampleTables();
-    expect(Object.keys(t).sort()).toEqual(['ar_aging', 'customers', 'invoice_lines', 'invoices', 'payments']);
-    for (const table of Object.values(t)) {
-      for (const row of table.rows) expect(row).toHaveLength(table.columns.length);
+    expect(Object.keys(t).sort()).toEqual(Object.keys(REAL_SHAPE).sort());
+    for (const [source, cols] of Object.entries(REAL_SHAPE)) {
+      const actual = new Map(t[source]!.columns.map((c) => [c.name, c.type]));
+      for (const [name, type] of cols) expect([source, name, actual.get(name)]).toEqual([source, name, type]);
     }
+    for (const table of Object.values(t)) for (const row of table.rows) expect(row).toHaveLength(table.columns.length);
+    expect(sampleTables()).toBe(t);
+  });
+
+  it('is internally consistent and uses the real status values', () => {
+    const t = sampleTables();
     const inv = rowsToObjects(t.invoices!);
     expect(inv.length).toBe(140);
-    const statuses = new Set(inv.map((r) => r.status));
-    for (const s of ['PAID', 'OPEN', 'PAST_DUE']) expect(statuses.has(s)).toBe(true);
+    expect(new Set(inv.map((r) => r.status))).toEqual(new Set(SAMPLE_STATUSES));
+    expect(inv[0]!.invoice_number).toMatch(/^INV-\d{6}$/);
     for (const r of inv) {
-      expect((r.total_amount as number) - (r.amount_paid as number)).toBeCloseTo(r.balance_due as number, 2);
+      const settled = (r.amount_paid as number) + (r.written_off_amount as number) + (r.balance_due as number);
+      expect(settled).toBeCloseTo(r.total_amount as number, 2);
+      if (r.status === 'Overdue') expect(r.days_past_due as number).toBeGreaterThan(0);
     }
     const lines = rowsToObjects(t.invoice_lines!);
-    const first = inv[0]!;
-    const sum = lines.filter((l) => l.invoice_id === first.invoice_id).reduce((s, l) => s + (l.line_amount as number), 0);
-    expect(sum).toBeCloseTo(first.total_amount as number, 2);
-    expect(sampleTables()).toBe(t);
+    for (const head of inv.slice(0, 20)) {
+      const sum = lines.filter((l) => l.invoice_id === head.invoice_id).reduce((s, l) => s + (l.line_total as number), 0);
+      expect(sum).toBeCloseTo(head.total_amount as number, 2);
+    }
+    const months = t.monthly_sales!.rows.map((r) => r[0] as string);
+    expect(months[0]).toMatch(/^\d{4}-\d{2}-01T00:00:00\.000Z$/);
+    expect([...months].sort()).toEqual(months);
   });
 });

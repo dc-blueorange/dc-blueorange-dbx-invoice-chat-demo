@@ -24,7 +24,7 @@ const CONFIG_ATTRIBUTES = new Set(['source', 'columns', 'filters', 'order-by', '
 
 /**
  * `<dbx-table source="invoices" columns="invoice_number,customer_name,total_amount" order-by="invoice_date desc"
- *   filters='[{"column":"status","op":"=","value":"OPEN"}]' page-size="25" formats="total_amount:currency">`
+ *   filters='[{"column":"status","op":"=","value":"Open"}]' page-size="25" formats="total_amount:currency">`
  *
  * Sortable headers (click cycles asc → desc → off), pagination, row click events (`dbx-row-click`).
  */

@@ -77,5 +77,6 @@ tr[tabindex]:hover td, tr[aria-selected="true"] td { background: color-mix(in sr
 .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--_subtle); color: var(--_muted); }
 .badge.paid { color: var(--_good); background: color-mix(in srgb, var(--_good) 12%, transparent); }
 .badge.past-due, .badge.overdue { color: var(--_bad); background: color-mix(in srgb, var(--_bad) 12%, transparent); }
-.badge.open, .badge.partial { color: var(--_warn); background: color-mix(in srgb, var(--_warn) 14%, transparent); }
+.badge.open, .badge.partial, .badge.partially-paid { color: var(--_warn); background: color-mix(in srgb, var(--_warn) 14%, transparent); }
+.badge.written-off { color: var(--_muted); background: var(--_subtle); }
 `;

@@ -270,6 +270,15 @@ describe('<dbx-chart>', () => {
     expect(shadow(el).querySelector('.crosshair')!.getAttribute('visibility')).toBe('visible');
   });
 
+  it('labels a monthly TIMESTAMP x axis as months', async () => {
+    installFetch(() => result([['month', 'TIMESTAMP'], ['sales', 'DECIMAL']], [['2026-12-01T00:00:00.000Z', 3], ['2026-11-01T00:00:00.000Z', 2]]));
+    const el = await mount('dbx-chart', { source: 'monthly_sales', type: 'line', x: 'month', y: 'sales', locale: 'en-US' });
+    const labels = [...shadow(el).querySelectorAll('svg text')].map((t) => t.textContent ?? '');
+    expect(labels.some((l) => l.startsWith('Nov 2026'))).toBe(true);
+    expect(labels.some((l) => l.startsWith('Dec 2026'))).toBe(true);
+    expect(labels.join(' ')).not.toContain('T00:00');
+  });
+
   it('toggles to an accessible table view', async () => {
     installFetch(() => data);
     const el = await mount('dbx-chart', { source: 's', x: 'customer_name', y: 'v', agg: 'sum' });
@@ -322,6 +331,20 @@ describe('<dbx-invoice-list>', () => {
     expect(shadow(el).querySelector('.badge.past-due')?.textContent).toBe('PAST DUE');
     expect(text(el)).toContain('$1,000.00');
     expect(text(el)).toContain('Dec 1, 2026');
+  });
+
+  it('styles the real status values (Partially Paid, Written Off, Overdue)', async () => {
+    installFetch(() =>
+      result(INVOICE_COLS, [
+        [1, 'INV-000001', 'Acme', '2026-11-01', '2026-12-01', 10, 5, 'Partially Paid'],
+        [2, 'INV-000002', 'Blue', '2026-01-01', '2026-02-01', 10, 0, 'Written Off'],
+        [3, 'INV-000003', 'Cedar', '2026-10-01', '2026-11-01', 10, 10, 'Overdue'],
+      ]),
+    );
+    const el = await mount('dbx-invoice-list', {});
+    expect(shadow(el).querySelector('.badge.partially-paid')?.textContent).toBe('Partially Paid');
+    expect(shadow(el).querySelector('.badge.written-off')?.textContent).toBe('Written Off');
+    expect(shadow(el).querySelector('.badge.overdue')?.textContent).toBe('Overdue');
   });
 
   it('emits dbx-invoice-select and highlights the row without re-querying', async () => {

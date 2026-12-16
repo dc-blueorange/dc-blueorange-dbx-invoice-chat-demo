@@ -79,7 +79,7 @@ export function DbxChart({ source, type = 'bar', x, y, agg, filters, orderBy, li
   );
   const spec = useMemo(() => (cfg ? chartSpec(cfg) : null), [cfg]);
   const { data, error, loading } = useDbxQuery(spec);
-  const points = useMemo(() => (data && cfg ? chartPoints(data, cfg) : []), [data, cfg]);
+  const points = useMemo(() => (data && cfg ? chartPoints(data, cfg, { locale: common.locale }) : []), [data, cfg, common.locale]);
   const [showTable, setShowTable] = useState(false);
   const [hover, setHover] = useState<{ point: ChartPoint; x: number; y: number } | null>(null);
   const [ref, width] = useWidth();

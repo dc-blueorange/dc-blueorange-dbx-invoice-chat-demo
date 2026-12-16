@@ -1,6 +1,9 @@
 /**
  * Deterministic, fictional sample data used by the proxy's mock mode (and tests).
- * Shapes mirror the default logical sources: invoices, invoice_lines, customers, payments, ar_aging.
+ * Column names and types mirror the default Databricks sources in dbx_demos.invoices
+ * (invoices = v_invoice_detail, invoice_lines, customers, payments, ar_aging = v_ar_aging,
+ * monthly_sales = v_monthly_sales), so one page works in mock and live mode. Tables are keyed
+ * by logical source name. Only the columns the components and demos use are included.
  */
 import type { ColumnInfo, Scalar } from './types.js';
 
@@ -10,6 +13,9 @@ export interface SampleTable {
 }
 
 export const SAMPLE_AS_OF = '2026-12-15';
+
+/** Status values used by the real invoices table. */
+export const SAMPLE_STATUSES = ['Paid', 'Open', 'Partially Paid', 'Overdue', 'Written Off'] as const;
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -26,6 +32,8 @@ const DAY = 86_400_000;
 const toDays = (iso: string) => Date.parse(`${iso}T00:00:00Z`) / DAY;
 const toIso = (days: number) => new Date(days * DAY).toISOString().slice(0, 10);
 const round2 = (n: number) => Math.round(n * 100) / 100;
+const pad = (n: number, w: number) => String(n).padStart(w, '0');
+const TAX_RATE = 15;
 
 const CUSTOMERS: [string, string, number, number][] = [
   ['Acme Industrial', 'West', 30, 250_000],
@@ -61,96 +69,141 @@ function buildSample(): Record<string, SampleTable> {
   const asOf = toDays(SAMPLE_AS_OF);
   const start = toDays('2025-01-06');
 
-  const customers: Scalar[][] = CUSTOMERS.map(([name, region, terms, limit], i) => [
-    `C${String(i + 1).padStart(3, '0')}`,
-    name,
-    region,
-    terms,
-    limit,
-  ]);
+  // Customers 1..N; the last two are stores whose invoices are paid by customer 1 (bill-to head office).
+  const customers = CUSTOMERS.map(([name, region, terms, limit], i) => {
+    const id = i + 1;
+    const billTo = i >= CUSTOMERS.length - 2 ? 1 : id;
+    return { id, name, region, terms, limit, billTo };
+  });
+  const byId = new Map(customers.map((c) => [c.id, c]));
 
   const invoices: Scalar[][] = [];
   const lines: Scalar[][] = [];
   const payments: Scalar[][] = [];
-  const balances = new Map<string, number[]>(); // customer → [current, 1-30, 31-60, 61-90, 91+]
+  const monthly = new Map<string, { n: number; excl: number; incl: number; profit: number }>();
+  const open = new Map<number, { amounts: number[]; overdue: number; oldest: number }>(); // bill-to → aging
 
   const N = 140;
   for (let i = 0; i < N; i++) {
-    const c = customers[Math.floor(rand() * customers.length)] as Scalar[];
-    const [customerId, customerName, , terms] = c as [string, string, string, number];
-    // Spread invoice dates across the period, newest invoices a few days before as-of.
+    const c = customers[Math.floor(rand() * customers.length)]!;
+    const billTo = byId.get(c.billTo)!;
+    const invoiceId = i + 1;
     const invDay = Math.floor(start + ((asOf - 5 - start) * (i + rand() * 0.9)) / N);
-    const dueDay = invDay + terms;
-    const id = `INV-${10001 + i}`;
+    const dueDay = invDay + billTo.terms;
 
     const lineCount = 1 + Math.floor(rand() * 4);
-    let total = 0;
-    for (let ln = 1; ln <= lineCount; ln++) {
-      const [sku, desc, price] = pick(PRODUCTS);
+    let subtotal = 0;
+    let tax = 0;
+    for (let ln = 0; ln < lineCount; ln++) {
+      const productIdx = Math.floor(rand() * PRODUCTS.length);
+      const [, desc, price] = PRODUCTS[productIdx]!;
       const qty = price < 300 ? 8 + Math.floor(rand() * 80) : 1 + Math.floor(rand() * 4);
       const unit = round2(price * (0.9 + rand() * 0.2));
       const amount = round2(unit * qty);
-      total = round2(total + amount);
-      lines.push([id, ln, sku, desc, qty, unit, amount]);
+      const lineTax = round2((amount * TAX_RATE) / 100);
+      subtotal = round2(subtotal + amount);
+      tax = round2(tax + lineTax);
+      lines.push([lines.length + 1, invoiceId, productIdx + 1, desc, qty, unit, TAX_RATE, amount, lineTax, round2(amount + lineTax)]);
     }
+    const total = round2(subtotal + tax);
 
-    const age = asOf - dueDay; // >0 means past due
+    const age = asOf - dueDay; // > 0 means past due
     const r = rand();
     let paid: number;
-    if (age > 60) paid = r < 0.88 ? total : r < 0.95 ? round2(total * 0.5) : 0;
+    if (age > 60) paid = r < 0.86 ? total : r < 0.93 ? round2(total * 0.5) : 0;
     else if (age > 0) paid = r < 0.55 ? total : r < 0.7 ? round2(total * 0.4) : 0;
-    else paid = r < 0.35 ? total : 0;
+    else paid = r < 0.3 ? total : r < 0.6 ? round2(total * 0.3) : 0;
+    const writtenOff = age > 150 && paid === 0 ? total : 0;
+    const balance = round2(total - paid - writtenOff);
+    const status =
+      writtenOff > 0 ? 'Written Off' : balance === 0 ? 'Paid' : age > 0 ? 'Overdue' : paid > 0 ? 'Partially Paid' : 'Open';
+    const daysPastDue = balance > 0 && age > 0 ? age : 0;
+    const bucket = balance === 0 ? null : age <= 0 ? 'Current' : age <= 30 ? '1-30' : age <= 60 ? '31-60' : age <= 90 ? '61-90' : '90+';
+    const payDay = paid > 0 ? Math.min(asOf - 1, invDay + Math.floor(billTo.terms * (0.5 + rand() * 1.1))) : null;
 
-    const balance = round2(total - paid);
-    const status = balance === 0 ? 'PAID' : age > 0 ? 'PAST_DUE' : paid > 0 ? 'PARTIAL' : 'OPEN';
-    invoices.push([id, `${2025 + (invDay >= toDays('2026-01-01') ? 1 : 0)}-${String(10001 + i).slice(1)}`, customerId, customerName, toIso(invDay), toIso(invDay).slice(0, 7), toIso(dueDay), total, round2(paid), balance, status, 'USD']);
+    invoices.push([
+      invoiceId, `INV-${pad(invoiceId, 6)}`, c.id, billTo.id, toIso(invDay), toIso(dueDay), billTo.terms, lineCount,
+      subtotal, tax, total, round2(total), paid, writtenOff, balance, status, bucket, daysPastDue,
+      balance === 0 && payDay !== null ? toIso(payDay) : null, c.name, billTo.name,
+    ]);
 
-    if (paid > 0) {
-      const payDay = Math.min(asOf - 1, invDay + Math.floor(terms * (0.5 + rand() * 1.1)));
-      payments.push([`PMT-${50001 + payments.length}`, id, customerName, toIso(payDay), paid, pick(['ACH', 'Wire', 'Card', 'Check'])]);
+    if (payDay !== null) {
+      const id = payments.length + 1;
+      payments.push([id, `PMT-${pad(id, 6)}`, invoiceId, c.id, billTo.id, toIso(payDay), paid, pick(['EFT', 'Check', 'Credit Card', 'Wire'])]);
     }
+
+    const month = toIso(invDay).slice(0, 7);
+    const m = monthly.get(month) ?? { n: 0, excl: 0, incl: 0, profit: 0 };
+    m.n++;
+    m.excl = round2(m.excl + subtotal);
+    m.incl = round2(m.incl + total);
+    m.profit = round2(m.profit + subtotal * (0.25 + rand() * 0.1));
+    monthly.set(month, m);
+
     if (balance > 0) {
-      const b = balances.get(customerName) ?? [0, 0, 0, 0, 0];
-      const bucket = age <= 0 ? 0 : age <= 30 ? 1 : age <= 60 ? 2 : age <= 90 ? 3 : 4;
-      b[bucket] = round2((b[bucket] ?? 0) + balance);
-      balances.set(customerName, b);
+      const a = open.get(billTo.id) ?? { amounts: [0, 0, 0, 0, 0], overdue: 0, oldest: 0 };
+      const b = age <= 0 ? 0 : age <= 30 ? 1 : age <= 60 ? 2 : age <= 90 ? 3 : 4;
+      a.amounts[b] = round2(a.amounts[b]! + balance);
+      if (age > 0) {
+        a.overdue++;
+        a.oldest = Math.max(a.oldest, age);
+      }
+      open.set(billTo.id, a);
     }
   }
 
-  const BUCKETS = ['Current', '1-30', '31-60', '61-90', '91+'];
-  const aging: Scalar[][] = [];
-  for (const [name, b] of [...balances.entries()].sort(([a], [z]) => a.localeCompare(z))) {
-    b.forEach((amount, i) => {
-      if (amount > 0) aging.push([name, BUCKETS[i] as string, i, amount]);
+  const aging: Scalar[][] = [...open.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([id, a]) => {
+      const c = byId.get(id)!;
+      const totalOpen = round2(a.amounts.reduce((s, v) => s + v, 0));
+      return [id, c.name, c.terms, c.limit, totalOpen, ...a.amounts, a.overdue, a.oldest];
     });
-  }
 
+  const monthlyRows: Scalar[][] = [...monthly.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([month, m]) => [`${month}-01T00:00:00.000Z`, m.n, m.excl, m.incl, 0, m.profit]);
+
+  const L = (name: string) => ({ name, type: 'LONG' });
   const D = (name: string) => ({ name, type: 'DECIMAL' });
   const S = (name: string) => ({ name, type: 'STRING' });
+  const DT = (name: string) => ({ name, type: 'DATE' });
   return {
     customers: {
-      columns: [S('customer_id'), S('customer_name'), S('region'), { name: 'payment_terms_days', type: 'INT' }, D('credit_limit')],
-      rows: customers,
+      columns: [L('customer_id'), S('customer_name'), L('bill_to_customer_id'), S('sales_territory'), L('payment_terms_days'), D('credit_limit')],
+      rows: customers.map((c) => [c.id, c.name, c.billTo, c.region, c.terms, c.limit]),
     },
     invoices: {
       columns: [
-        S('invoice_id'), S('invoice_number'), S('customer_id'), S('customer_name'),
-        { name: 'invoice_date', type: 'DATE' }, S('invoice_month'), { name: 'due_date', type: 'DATE' },
-        D('total_amount'), D('amount_paid'), D('balance_due'), S('status'), S('currency'),
+        L('invoice_id'), S('invoice_number'), L('customer_id'), L('bill_to_customer_id'), DT('invoice_date'), DT('due_date'),
+        L('payment_terms_days'), L('line_count'), D('subtotal'), D('tax_amount'), D('total_amount'), D('net_amount'),
+        D('amount_paid'), D('written_off_amount'), D('balance_due'), S('status'), S('aging_bucket'), L('days_past_due'),
+        DT('paid_date'), S('customer_name'), S('bill_to_customer_name'),
       ],
       rows: invoices,
     },
     invoice_lines: {
-      columns: [S('invoice_id'), { name: 'line_number', type: 'INT' }, S('sku'), S('description'), { name: 'quantity', type: 'INT' }, D('unit_price'), D('line_amount')],
+      columns: [
+        L('invoice_line_id'), L('invoice_id'), L('product_id'), S('description'), L('quantity'), D('unit_price'),
+        D('tax_rate_pct'), D('line_amount'), D('tax_amount'), D('line_total'),
+      ],
       rows: lines,
     },
     payments: {
-      columns: [S('payment_id'), S('invoice_id'), S('customer_name'), { name: 'payment_date', type: 'DATE' }, D('amount'), S('method')],
+      columns: [L('payment_id'), S('payment_reference'), L('invoice_id'), L('customer_id'), L('bill_to_customer_id'), DT('payment_date'), D('amount'), S('payment_method')],
       rows: payments,
     },
     ar_aging: {
-      columns: [S('customer_name'), S('aging_bucket'), { name: 'bucket_order', type: 'INT' }, D('balance_due')],
+      columns: [
+        L('bill_to_customer_id'), S('bill_to_customer_name'), L('payment_terms_days'), D('credit_limit'), D('total_open'),
+        D('current_amt'), D('past_due_1_30'), D('past_due_31_60'), D('past_due_61_90'), D('past_due_90_plus'),
+        L('overdue_invoice_count'), L('oldest_days_past_due'),
+      ],
       rows: aging,
+    },
+    monthly_sales: {
+      columns: [{ name: 'month', type: 'TIMESTAMP' }, L('invoices'), D('sales_excl_tax'), D('sales_incl_tax'), D('credits'), D('gross_profit')],
+      rows: monthlyRows,
     },
   };
 }

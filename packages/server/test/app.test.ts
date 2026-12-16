@@ -46,11 +46,27 @@ describe('API routes (mock mode)', () => {
     const res = await post(`${base}/api/dbx/query`, { source: 'invoices', select: ['invoice_id', 'total_amount'], orderBy: [{ column: 'invoice_id' }], limit: 2 });
     expect(res.status).toBe(200);
     const body = (await res.json()) as QueryResult;
-    expect(body.columns).toEqual([{ name: 'invoice_id', type: 'STRING' }, { name: 'total_amount', type: 'DECIMAL' }]);
+    expect(body.columns).toEqual([{ name: 'invoice_id', type: 'LONG' }, { name: 'total_amount', type: 'DECIMAL' }]);
     expect(body.rows).toHaveLength(2);
-    expect(body.rows[0]![0]).toBe('INV-10001');
+    expect(body.rows[0]![0]).toBe(1);
     expect(typeof body.rows[0]![1]).toBe('number');
     expect(body.truncated).toBe(false);
+  });
+
+  it.each(['invoices', 'invoice_lines', 'customers', 'payments', 'ar_aging', 'monthly_sales'])('default source %s has sample rows in mock mode', async (source) => {
+    const base = await start();
+    const res = await post(`${base}/api/dbx/query`, { source, limit: 3 });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as QueryResult).rows.length).toBeGreaterThan(0);
+  });
+
+  it('matches a numeric invoice id given as a string, and returns no rows for no match', async () => {
+    const base = await start();
+    const hit = (await (await post(`${base}/api/dbx/query`, { source: 'invoices', select: ['invoice_number'], filters: [{ column: 'invoice_id', op: '=', value: '3' }] })).json()) as QueryResult;
+    expect(hit.rows).toEqual([['INV-000003']]);
+    const none = await post(`${base}/api/dbx/query`, { source: 'invoices', filters: [{ column: 'status', op: '=', value: 'No Such Status' }] });
+    expect(none.status).toBe(200);
+    expect(((await none.json()) as QueryResult).rows).toEqual([]);
   });
 
   it.each([

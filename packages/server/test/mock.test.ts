@@ -111,8 +111,11 @@ describe('mock executor', () => {
       src('invoices'),
     );
     const byStatus = Object.fromEntries(rowsToObjects(res).map((r) => [r.status, r.bal]));
-    expect(byStatus.PAID).toBe(0);
-    expect(byStatus.PAST_DUE as number).toBeGreaterThan(0);
+    expect(byStatus.Paid).toBe(0);
+    expect(byStatus['Written Off']).toBe(0);
+    expect(byStatus.Overdue as number).toBeGreaterThan(0);
+    const overdue = await exec.execute({ source: 'invoices', aggregates: [{ fn: 'count', as: 'n' }], filters: [{ column: 'status', op: '=', value: 'Overdue' }] }, src('invoices'));
+    expect(overdue.rows[0]![0] as number).toBeGreaterThan(0);
   });
 });
 

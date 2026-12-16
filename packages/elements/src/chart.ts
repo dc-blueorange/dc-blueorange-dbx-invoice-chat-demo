@@ -113,7 +113,7 @@ export class DbxChart extends DbxElement {
     const cfg = this.config();
     this.valueFormat();
     const result = await this.query(chartSpec(cfg), signal);
-    this.points = chartPoints(result, cfg);
+    this.points = chartPoints(result, cfg, { locale: this.attr('locale') ?? undefined });
     if (!this.points.length) {
       this.renderState('empty', 'No data');
       return;

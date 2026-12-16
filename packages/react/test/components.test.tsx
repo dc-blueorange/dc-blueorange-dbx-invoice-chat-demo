@@ -235,6 +235,16 @@ describe('DbxChart', () => {
     expect(container.querySelector('.dbx-crosshair')).not.toBeNull();
   });
 
+  it('labels a monthly TIMESTAMP x axis as months', async () => {
+    installFetch(() => result([['month', 'TIMESTAMP'], ['sales', 'DECIMAL']], [['2026-12-01T00:00:00.000Z', 3], ['2026-11-01T00:00:00.000Z', 2]]));
+    const { container } = render(<DbxChart source="monthly_sales" type="line" x="month" y="sales" locale="en-US" />);
+    await waitFor(() => expect(container.querySelector('svg')).not.toBeNull());
+    const labels = [...container.querySelectorAll('svg text')].map((t) => t.textContent ?? '').join(' ');
+    expect(labels).toContain('Nov 2026');
+    expect(labels).toContain('Dec 2026');
+    expect(labels).not.toContain('T00:00');
+  });
+
   it('shows empty, config-error and error states', async () => {
     installFetch(() => result([['x', 'STRING'], ['y', 'INT']], []));
     render(<DbxChart source="s" x="x" y="y" />);

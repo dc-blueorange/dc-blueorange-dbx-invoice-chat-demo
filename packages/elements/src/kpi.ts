@@ -4,7 +4,7 @@ import { h } from './dom.js';
 
 /**
  * `<dbx-kpi source="invoices" agg="sum" column="balance_due" label="Open receivables" format="currency"
- *   filters='[{"column":"status","op":"!=","value":"PAID"}]'>`
+ *   filters='[{"column":"balance_due","op":">","value":0}]'>`
  * Shows "—" when the aggregate is NULL (e.g. no matching rows).
  */
 export class DbxKpi extends DbxElement {

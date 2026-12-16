@@ -60,7 +60,8 @@ export const reactStyles = /* css */ `
 .dbx-root .dbx-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--_subtle); color: var(--_muted); }
 .dbx-root .dbx-badge.paid { color: var(--_good); background: color-mix(in srgb, var(--_good) 12%, transparent); }
 .dbx-root .dbx-badge.past-due, .dbx-root .dbx-badge.overdue { color: var(--_bad); background: color-mix(in srgb, var(--_bad) 12%, transparent); }
-.dbx-root .dbx-badge.open, .dbx-root .dbx-badge.partial { color: var(--_warn); background: color-mix(in srgb, var(--_warn) 14%, transparent); }
+.dbx-root .dbx-badge.open, .dbx-root .dbx-badge.partial, .dbx-root .dbx-badge.partially-paid { color: var(--_warn); background: color-mix(in srgb, var(--_warn) 14%, transparent); }
+.dbx-root .dbx-badge.written-off { color: var(--_muted); background: var(--_subtle); }
 /* KPI */
 .dbx-root .dbx-kpi { display: flex; flex-direction: column; gap: 4px; }
 .dbx-root .dbx-kpi-label { color: var(--_muted); font-size: 13px; }

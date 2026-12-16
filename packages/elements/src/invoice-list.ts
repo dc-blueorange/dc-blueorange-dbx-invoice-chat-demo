@@ -30,7 +30,7 @@ export function parseColumnMap<T extends object>(attr: string | undefined, name:
 }
 
 /**
- * `<dbx-invoice-list status="PAST_DUE" page-size="10">` — preset table over the `invoices` source.
+ * `<dbx-invoice-list status="Overdue" page-size="10">` — preset table over the `invoices` source.
  * Click a row to emit `dbx-invoice-select` with `{ invoiceId, invoice }`.
  * Column names can be remapped: `column-map='{"balance":"open_amount"}'`.
  */

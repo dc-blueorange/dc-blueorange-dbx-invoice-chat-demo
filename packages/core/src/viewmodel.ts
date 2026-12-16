@@ -18,7 +18,7 @@ export function parseList(attr: string | null | undefined): string[] | undefined
   return items.length ? items : undefined;
 }
 
-/** JSON array of filters, e.g. '[{"column":"status","op":"=","value":"OPEN"}]'. */
+/** JSON array of filters, e.g. '[{"column":"status","op":"=","value":"Overdue"}]'. */
 export function parseFilters(attr: string | null | undefined): Filter[] | undefined {
   if (!attr || !attr.trim()) return undefined;
   let parsed: unknown;
@@ -229,16 +229,44 @@ export interface ChartPoint {
   value: number | null;
 }
 
-export function chartPoints(result: QueryResult, cfg: ChartConfig): ChartPoint[] {
+const DATE_PART = /^(\d{4})-(\d{2})-(\d{2})/;
+
+/** Calendar date of a DATE ("2025-01-31") or TIMESTAMP ("2025-01-01T00:00:00.000Z") value, read in UTC. */
+function utcDate(value: Scalar): Date | null {
+  if (typeof value === 'string') {
+    const m = DATE_PART.exec(value);
+    if (m && value.length === 10) return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  }
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/**
+ * Labels for a date/timestamp x axis: "Jan 2025" when every value is the first of a month
+ * (monthly series such as v_monthly_sales.month), otherwise "Jan 9, 2025". Formatted in UTC so
+ * midnight-UTC timestamps never shift to the previous day or month in western time zones.
+ */
+function temporalLabels(values: Scalar[], locale?: string): string[] | null {
+  const dates = values.map(utcDate);
+  if (dates.some((d) => d === null)) return null;
+  const monthly = (dates as Date[]).every((d) => d.getUTCDate() === 1 && d.getUTCHours() === 0 && d.getUTCMinutes() === 0);
+  const fmt = new Intl.DateTimeFormat(locale, monthly ? { month: 'short', year: 'numeric', timeZone: 'UTC' } : { dateStyle: 'medium', timeZone: 'UTC' });
+  return (dates as Date[]).map((d) => fmt.format(d));
+}
+
+export function chartPoints(result: QueryResult, cfg: ChartConfig, opts: { locale?: string } = {}): ChartPoint[] {
   const xi = result.columns.findIndex((c) => c.name === cfg.x);
   const yName = cfg.agg ? CHART_ALIAS : cfg.y;
   const yi = result.columns.findIndex((c) => c.name === yName);
   const rows = latestFirst(cfg) ? [...result.rows].reverse() : result.rows;
-  return rows.map((row) => {
+  const xs = rows.map((row) => (xi < 0 ? null : (row[xi] ?? null)));
+  const dated = xi >= 0 && isTemporalType(result.columns[xi]!.type) ? temporalLabels(xs, opts.locale) : null;
+  return rows.map((row, i) => {
     const raw = yi < 0 ? null : row[yi];
     const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
-    const label = xi < 0 ? '' : row[xi];
-    return { label: label === null || label === undefined ? '(null)' : String(label), value: Number.isFinite(n) ? n : null };
+    const label = dated ? dated[i]! : xs[i] === null || xs[i] === undefined ? '(null)' : String(xs[i]);
+    return { label, value: Number.isFinite(n) ? n : null };
   });
 }
 
@@ -355,11 +383,11 @@ export const DEFAULT_INVOICE_COLUMNS: InvoiceColumns = {
 
 export const DEFAULT_LINE_COLUMNS: InvoiceLineColumns = {
   invoiceId: 'invoice_id',
-  line: 'line_number',
+  line: 'invoice_line_id',
   description: 'description',
   quantity: 'quantity',
   unitPrice: 'unit_price',
-  amount: 'line_amount',
+  amount: 'line_total',
 };
 
 export interface InvoiceListConfig {
@@ -420,7 +448,7 @@ export function invoiceLabels(c: InvoiceColumns): Record<string, string> {
 }
 
 export function invoiceLineLabels(l: InvoiceLineColumns): Record<string, string> {
-  return { [l.line]: '#', [l.description]: 'Description', [l.quantity]: 'Qty', [l.unitPrice]: 'Unit price', [l.amount]: 'Amount' };
+  return { [l.line]: 'Line ID', [l.description]: 'Description', [l.quantity]: 'Qty', [l.unitPrice]: 'Unit price', [l.amount]: 'Amount' };
 }
 
 export interface InvoiceDetailConfig {
