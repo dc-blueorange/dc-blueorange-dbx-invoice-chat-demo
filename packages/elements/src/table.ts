@@ -59,6 +59,10 @@ export class DbxTable extends DbxElement {
     return parseFormats(this.attr('formats'));
   }
 
+  protected labels(): Record<string, string> | undefined {
+    return undefined;
+  }
+
   protected hiddenColumns(_cfg: TableConfig): Set<string> | undefined {
     return undefined;
   }
@@ -93,6 +97,7 @@ export class DbxTable extends DbxElement {
       columns: view.columns,
       rows: view.rows,
       formats,
+      labels: this.labels(),
       hidden: this.hiddenColumns(cfg),
       ...this.formatOptions,
       sort: this.state.sort ?? cfg.orderBy?.[0] ?? null,

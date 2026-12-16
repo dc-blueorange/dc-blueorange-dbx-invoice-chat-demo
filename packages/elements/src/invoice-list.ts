@@ -2,6 +2,7 @@ import {
   DEFAULT_PAGE_SIZE,
   invoiceColumns,
   invoiceFormats,
+  invoiceLabels,
   invoiceListTable,
   parseFilters,
   parseIntAttr,
@@ -55,6 +56,10 @@ export class DbxInvoiceList extends DbxTable {
 
   protected override formats(): Record<string, ValueFormat> {
     return invoiceFormats(this.columns());
+  }
+
+  protected override labels(): Record<string, string> {
+    return invoiceLabels(this.columns());
   }
 
   protected override hiddenColumns(): Set<string> {

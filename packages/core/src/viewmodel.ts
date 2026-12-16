@@ -394,6 +394,23 @@ export function invoiceFormats(c: InvoiceColumns, l?: InvoiceLineColumns): Recor
   return f;
 }
 
+/** Compact header labels so the invoice list fits narrow layouts. */
+export function invoiceLabels(c: InvoiceColumns): Record<string, string> {
+  return {
+    [c.number]: 'Invoice #',
+    [c.customer]: 'Customer',
+    [c.date]: 'Date',
+    [c.due]: 'Due',
+    [c.amount]: 'Total',
+    [c.balance]: 'Balance',
+    [c.status]: 'Status',
+  };
+}
+
+export function invoiceLineLabels(l: InvoiceLineColumns): Record<string, string> {
+  return { [l.line]: '#', [l.description]: 'Description', [l.quantity]: 'Qty', [l.unitPrice]: 'Unit price', [l.amount]: 'Amount' };
+}
+
 export interface InvoiceDetailConfig {
   source?: string;
   linesSource?: string;

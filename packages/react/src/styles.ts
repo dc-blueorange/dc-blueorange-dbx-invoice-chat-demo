@@ -93,6 +93,7 @@ export const reactStyles = /* css */ `
 .dbx-root dl.dbx-inv-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px 16px; margin: 0 0 16px; }
 .dbx-root .dbx-inv-fields dt { color: var(--_muted); font-size: 12px; }
 .dbx-root .dbx-inv-fields dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.dbx-root .dbx-lines td:not(.dbx-num) { white-space: normal; }
 .dbx-root .dbx-lines-title { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
 `;
 

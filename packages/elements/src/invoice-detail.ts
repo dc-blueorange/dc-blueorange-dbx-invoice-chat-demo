@@ -5,10 +5,13 @@ import {
   invoiceDetailView,
   invoiceFormats,
   invoiceLineColumns,
+  invoiceLineLabels,
   statusToken,
   type InvoiceColumns,
   type InvoiceLineColumns,
+  type QueryResult,
   type Scalar,
+  type ValueFormat,
 } from '@dbx-widgets/core';
 import { COMMON_ATTRIBUTES, DbxElement } from './base.js';
 import { h } from './dom.js';
@@ -28,6 +31,7 @@ export class DbxInvoiceDetail extends DbxElement {
     dt { color: var(--_muted); font-size: 12px; }
     dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
     .lines-title { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+    .lines td:not(.num) { white-space: normal; }
   `;
 
   static get observedAttributes(): string[] {
@@ -96,7 +100,7 @@ export class DbxInvoiceDetail extends DbxElement {
     const inv = view.invoice;
     const formats = invoiceFormats(c, l);
     const fmt = (col: string) => formatValue(inv[col] ?? null, formats[col] ?? 'auto', this.formatOptions);
-    const field = (label: string, col: string) => (col in inv ? [h('dt', {}, label), h('dd', { 'data-field': col }, fmt(col))] : []);
+    const field = (label: string, col: string) => (col in inv ? [h('div', {}, h('dt', {}, label), h('dd', { 'data-field': col }, fmt(col)))] : []);
     const status = inv[c.status];
 
     this.show(
@@ -109,16 +113,21 @@ export class DbxInvoiceDetail extends DbxElement {
       ),
       h('dl', {}, ...field('Invoice date', c.date), ...field('Due date', c.due), ...field('Total', c.amount), ...field('Balance due', c.balance)),
       h('div', { class: 'lines-title' }, `Line items (${view.lines.rows.length})`),
-      view.lines.rows.length
-        ? renderTable({
-            columns: view.lines.columns,
-            rows: view.lines.rows,
-            formats,
-            labels: { [l.line]: '#', [l.unitPrice]: 'Unit price', [l.amount]: 'Amount' },
-            ...this.formatOptions,
-            caption: 'Line items',
-          })
-        : h('div', { class: 'state empty' }, 'No line items'),
+      this.renderLines(view.lines, formats, l),
     );
+  }
+
+  private renderLines(lines: QueryResult, formats: Record<string, ValueFormat>, l: InvoiceLineColumns): Node {
+    if (!lines.rows.length) return h('div', { class: 'state empty' }, 'No line items');
+    const table = renderTable({
+      columns: lines.columns,
+      rows: lines.rows,
+      formats,
+      labels: invoiceLineLabels(l),
+      ...this.formatOptions,
+      caption: 'Line items',
+    });
+    table.classList.add('lines');
+    return table;
   }
 }

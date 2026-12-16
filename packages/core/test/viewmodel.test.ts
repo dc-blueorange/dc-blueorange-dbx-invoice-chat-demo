@@ -9,7 +9,11 @@ import {
   columnFormat,
   invoiceDetailSpecs,
   invoiceDetailView,
+  invoiceLabels,
+  invoiceLineLabels,
   invoiceListTable,
+  DEFAULT_INVOICE_COLUMNS,
+  DEFAULT_LINE_COLUMNS,
   kpiSpec,
   kpiValue,
   nextSort,
@@ -198,6 +202,13 @@ describe('chart', () => {
 });
 
 describe('invoices', () => {
+  it('labels invoice and line columns by their mapped names', () => {
+    expect(invoiceLabels(DEFAULT_INVOICE_COLUMNS)).toMatchObject({ invoice_number: 'Invoice #', balance_due: 'Balance', status: 'Status' });
+    expect(invoiceLabels({ ...DEFAULT_INVOICE_COLUMNS, balance: 'open_amount' })).toMatchObject({ open_amount: 'Balance' });
+    expect(invoiceLabels(DEFAULT_INVOICE_COLUMNS)).not.toHaveProperty('invoice_id');
+    expect(invoiceLineLabels({ ...DEFAULT_LINE_COLUMNS, unitPrice: 'price' })).toMatchObject({ line_number: '#', price: 'Unit price', line_amount: 'Amount' });
+  });
+
   it('builds the invoice list table with status/customer filters and column overrides', () => {
     const t = invoiceListTable({ status: 'OPEN', customer: 'Acme', columns: { balance: 'open_amount' }, pageSize: 10 });
     expect(t.source).toBe('invoices');

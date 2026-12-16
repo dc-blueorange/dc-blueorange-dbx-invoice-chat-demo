@@ -1,0 +1,21 @@
+# Databricks App manifest for the dbx-widgets proxy.
+# `pnpm build:app` copies this file into dist-app/ next to the bundled server.mjs.
+#
+# Before deploying, add a SQL warehouse resource to the app with the key
+# "sql-warehouse" and give the app's service principal SELECT on the tables.
+# Databricks Apps injects DATABRICKS_HOST, DATABRICKS_CLIENT_ID,
+# DATABRICKS_CLIENT_SECRET and DATABRICKS_APP_PORT; the server reads all four.
+command: ['node', 'server.mjs']
+
+env:
+  - name: DATABRICKS_WAREHOUSE_ID
+    valueFrom: sql-warehouse
+  - name: DBX_MOCK
+    value: 'false'
+  - name: DBX_CATALOG
+    value: 'main'
+  - name: DBX_SCHEMA
+    value: 'invoices'
+  # Point a logical source at a different table or view:
+  # - name: DBX_SOURCE_INVOICES
+  #   value: 'finance.ar.invoices_v'

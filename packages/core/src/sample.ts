@@ -103,7 +103,7 @@ function buildSample(): Record<string, SampleTable> {
 
     const balance = round2(total - paid);
     const status = balance === 0 ? 'PAID' : age > 0 ? 'PAST_DUE' : paid > 0 ? 'PARTIAL' : 'OPEN';
-    invoices.push([id, `${2025 + (invDay >= toDays('2026-01-01') ? 1 : 0)}-${String(10001 + i).slice(1)}`, customerId, customerName, toIso(invDay), toIso(dueDay), total, round2(paid), balance, status, 'USD']);
+    invoices.push([id, `${2025 + (invDay >= toDays('2026-01-01') ? 1 : 0)}-${String(10001 + i).slice(1)}`, customerId, customerName, toIso(invDay), toIso(invDay).slice(0, 7), toIso(dueDay), total, round2(paid), balance, status, 'USD']);
 
     if (paid > 0) {
       const payDay = Math.min(asOf - 1, invDay + Math.floor(terms * (0.5 + rand() * 1.1)));
@@ -135,7 +135,7 @@ function buildSample(): Record<string, SampleTable> {
     invoices: {
       columns: [
         S('invoice_id'), S('invoice_number'), S('customer_id'), S('customer_name'),
-        { name: 'invoice_date', type: 'DATE' }, { name: 'due_date', type: 'DATE' },
+        { name: 'invoice_date', type: 'DATE' }, S('invoice_month'), { name: 'due_date', type: 'DATE' },
         D('total_amount'), D('amount_paid'), D('balance_due'), S('status'), S('currency'),
       ],
       rows: invoices,

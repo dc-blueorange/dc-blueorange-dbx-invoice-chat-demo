@@ -15,6 +15,7 @@ export interface DataTableProps {
   selectedIndex?: number;
   renderCell?: (column: ColumnInfo, value: Scalar) => ReactNode | undefined;
   caption?: string;
+  className?: string;
 }
 
 /** Presentational table; React escapes all text content. */
@@ -22,7 +23,7 @@ export function DataTable(p: DataTableProps) {
   const visible = p.columns.map((c, i) => ({ c, i })).filter(({ c }) => !p.hidden?.has(c.name));
   const fmtOpts = { locale: p.locale, currency: p.currency };
   return (
-    <div className="dbx-scroll">
+    <div className={`dbx-scroll${p.className ? ` ${p.className}` : ''}`}>
       <table>
         {p.caption ? <caption className="dbx-sr-only">{p.caption}</caption> : null}
         <thead>

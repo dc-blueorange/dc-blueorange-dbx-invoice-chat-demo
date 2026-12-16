@@ -5,6 +5,8 @@ import {
   invoiceDetailSpecs,
   invoiceDetailView,
   invoiceFormats,
+  invoiceLabels,
+  invoiceLineLabels,
   invoiceLineColumns,
   invoiceListTable,
   statusToken,
@@ -45,6 +47,7 @@ export function DbxInvoiceList({ source, status, customer, filters, pageSize, co
       {...common}
       config={config}
       formats={invoiceFormats(c)}
+      labels={invoiceLabels(c)}
       hidden={c.id !== c.number ? new Set([c.id]) : undefined}
       emptyMessage="No invoices found"
       renderCell={(col, value) => (col.name === c.status && value !== null ? <StatusBadge value={value} /> : undefined)}
@@ -113,8 +116,9 @@ export function DbxInvoiceDetail({ invoiceId, source, linesSource, columns, line
               columns={view.lines.columns}
               rows={view.lines.rows}
               formats={formats}
-              labels={{ [l.line]: '#', [l.unitPrice]: 'Unit price', [l.amount]: 'Amount' }}
+              labels={invoiceLineLabels(l)}
               caption="Line items"
+              className="dbx-lines"
               {...fmtOpts}
             />
           ) : (
