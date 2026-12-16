@@ -51,8 +51,18 @@ textarea:focus-visible { outline: 2px solid var(--_accent); outline-offset: 1px;
  * shadow roots, and React widgets, are not included.
  */
 export class DbxChat extends HTMLElementBase {
+  #clientOverride: DbxClient | undefined;
+
   /** Optional injected client. Defaults to a shared client for `endpoint`. */
-  client?: DbxClient;
+  get client(): DbxClient | undefined {
+    return this.#clientOverride;
+  }
+
+  set client(value: DbxClient | undefined) {
+    if (value === this.#clientOverride) return;
+    this.#clientOverride = value;
+    if (this.isConnected) this.#targetChanged();
+  }
 
   static get observedAttributes(): string[] {
     return ['endpoint', 'heading', 'placeholder', 'theme'];
@@ -73,6 +83,8 @@ export class DbxChat extends HTMLElementBase {
   /** Bumped by clear(), so a request cancelled by Clear leaves no note behind. */
   #generation = 0;
   #available = false;
+  /** Bumped by each availability check; a check that is no longer the latest drops its result. */
+  #check = 0;
 
   constructor() {
     super();
@@ -107,16 +119,22 @@ export class DbxChat extends HTMLElementBase {
   }
 
   disconnectedCallback(): void {
+    this.#check++; // a check still in flight must not update a detached element
     this.#pending?.abort();
   }
 
   attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null): void {
     if (oldValue === newValue) return;
-    if (name === 'endpoint' && this.isConnected) {
-      this.#pending?.abort(); // the pending answer belongs to the old endpoint
-      void this.#checkAvailability();
-    }
+    if (name === 'endpoint' && this.isConnected) this.#targetChanged();
     this.#render();
+  }
+
+  /** The endpoint or client changed: the pending answer and the availability belong to the old one. */
+  #targetChanged(): void {
+    this.#pending?.abort();
+    this.#available = false;
+    this.#setBusy(Boolean(this.#pending));
+    void this.#checkAvailability();
   }
 
   /** Completed question/answer turns (newest last). */
@@ -191,6 +209,7 @@ export class DbxChat extends HTMLElementBase {
   }
 
   async #checkAvailability(): Promise<void> {
+    const check = ++this.#check;
     const client = this.#client();
     let health = null;
     if (client.chat) {
@@ -200,6 +219,8 @@ export class DbxChat extends HTMLElementBase {
         health = null;
       }
     }
+    // A later check (endpoint/client change, Retry, reconnect) or a disconnect supersedes this one.
+    if (check !== this.#check) return;
     const status = chatAvailability(health, Boolean(client.chat));
     this.#available = status.available;
     if (status.available) {

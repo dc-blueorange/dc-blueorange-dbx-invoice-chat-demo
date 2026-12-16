@@ -40,19 +40,21 @@ export function DbxChat({ placeholder = 'Ask about the data on this page', onAns
   const nextId = useRef(0);
   const logRef = useRef<HTMLDivElement>(null);
 
+  // Abort an in-flight question on unmount, and when the client (endpoint) changes: its answer
+  // belongs to the old endpoint and must not enter the log or the history sent to the new one.
+  const pendingRef = useRef<AbortController | null>(null);
+  pendingRef.current = pending;
+  useEffect(() => () => pendingRef.current?.abort(), [client]);
+
   useEffect(() => {
     const controller = new AbortController();
+    setStatus((s) => (s?.available ? null : s)); // don't accept questions until the new client is checked
     const hasChat = typeof client.chat === 'function';
     (hasChat ? client.health({ signal: controller.signal }).catch(() => null) : Promise.resolve(null)).then((health: HealthInfo | null) => {
       if (!controller.signal.aborted) setStatus(chatAvailability(health, hasChat));
     });
     return () => controller.abort();
   }, [client, check]);
-
-  // Abort an in-flight question on unmount.
-  const pendingRef = useRef<AbortController | null>(null);
-  pendingRef.current = pending;
-  useEffect(() => () => pendingRef.current?.abort(), []);
 
   useEffect(() => {
     if (status?.available) setWidgets(snapshots().length);

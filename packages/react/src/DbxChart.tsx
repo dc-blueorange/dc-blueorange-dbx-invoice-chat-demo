@@ -96,7 +96,9 @@ export function DbxChart({ source, type = 'bar', x, y, agg, filters, orderBy, li
       : !points.length
         ? emptySnapshot('dbx-chart', common.heading, 'No data')
         : chartSnapshot({ title: common.heading, type, xLabel: humanize(x), yLabel, points: points.map((p) => ({ label: p.label, text: formatValue(p.value, format, fmtOpts) })) });
-  useDbxSnapshot(snapshot);
+  // While a reload is in flight the previous data is still on screen, but `snapshot` may already pair it
+  // with the new page, sort, filters or props: report nothing until the new data arrives.
+  useDbxSnapshot(loading ? null : snapshot);
 
   let body;
   if (configError || error) body = <StateMessage kind="error">{(configError ?? error)!.message}</StateMessage>;

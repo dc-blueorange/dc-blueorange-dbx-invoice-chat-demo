@@ -121,6 +121,33 @@ describe('component snapshots', () => {
     fireEvent.click(screen.getByText('hide'));
     await waitFor(() => expect(readSnapshots()).toEqual([]));
   });
+  it('reports nothing while a reload is in flight, so old rows are never paired with the new page', async () => {
+    let gate: Promise<void> | null = null;
+    let open!: () => void;
+    const { client } = makeClient({
+      query: async (spec) => {
+        if (gate) await gate;
+        const start = spec.offset ?? 0;
+        return result([['n', 'LONG']], [[start + 1], [start + 2], [start + 3]]);
+      },
+    });
+    render(
+      <DbxProvider client={client}>
+        <Probe />
+        <DbxTable source="t" heading="T" pageSize={2} />
+      </DbxProvider>,
+    );
+    await waitFor(() => expect(readSnapshots()[0]?.rows).toEqual([['1'], ['2']]));
+    gate = new Promise((r) => (open = r));
+    await act(async () => {
+      fireEvent.click(screen.getByText('Next ›'));
+    });
+    // Page 1's rows are still on screen, but the table now reports page 2: no snapshot until it loads.
+    await waitFor(() => expect(readSnapshots()).toEqual([]));
+    await act(async () => open());
+    await waitFor(() => expect(readSnapshots()[0]?.summary).toContain('Rows 3–4'));
+    expect(readSnapshots()[0]?.rows).toEqual([['3'], ['4']]);
+  });
 });
 
 describe('DbxChat', () => {
@@ -260,6 +287,40 @@ describe('DbxChat', () => {
     );
     await screen.findByText(message);
     expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  it('changing the client aborts a pending question; its answer is never shown or recorded', async () => {
+    let answer!: (r: ChatResponse) => void;
+    let signal: AbortSignal | undefined;
+    const a = makeClient({
+      chat: (_req, s) =>
+        new Promise((resolve, reject) => {
+          signal = s;
+          answer = resolve;
+          s?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        }),
+    });
+    const b = makeClient();
+    function Page() {
+      const [client, setClient] = useState(a.client);
+      return (
+        <DbxProvider client={client}>
+          <button onClick={() => setClient(b.client)}>switch</button>
+          <DbxChat />
+        </DbxProvider>
+      );
+    }
+    render(<Page />);
+    await ask('slow');
+    await act(async () => {
+      fireEvent.click(screen.getByText('switch'));
+    });
+    expect(signal?.aborted).toBe(true);
+    await act(async () => answer({ answer: 'old endpoint answer' }));
+    await ask('next');
+    expect(b.chat).toHaveBeenCalledTimes(1);
+    expect(hist(b.chat, 0)).toEqual([]);
+    expect(screen.queryByText('old endpoint answer')).toBeNull();
   });
 
   it('offers Retry when the health check fails, and recovers', async () => {

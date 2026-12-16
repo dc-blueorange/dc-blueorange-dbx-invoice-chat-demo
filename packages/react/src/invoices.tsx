@@ -154,7 +154,9 @@ export function DbxInvoiceDetail({ invoiceId, source, linesSource, columns, line
       );
     }
   }
-  useDbxSnapshot(snapshot);
+  // While a reload is in flight the previous data is still on screen, but `snapshot` may already pair it
+  // with the new page, sort, filters or props: report nothing until the new data arrives.
+  useDbxSnapshot(loading ? null : snapshot);
   return (
     <Frame {...common} busy={loading}>
       {body}

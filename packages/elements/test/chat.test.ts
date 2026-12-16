@@ -226,6 +226,40 @@ describe('<dbx-chat>', () => {
     expect(shadow(el).querySelector('textarea')!.disabled).toBe(false);
   });
 
+  it('drops a stale availability result when the client changes mid-check', async () => {
+    let release!: () => void;
+    const slow: DbxClient = {
+      endpoint: '/slow',
+      query: vi.fn(),
+      sources: vi.fn(),
+      health: vi.fn(() => new Promise<HealthInfo>((r) => (release = () => r(health({ available: true }))))),
+      chat: vi.fn(async () => ({ answer: 'ok' })),
+    };
+    const { client: noChat } = fakeClient({ chat: null });
+    const el = await mountChat(slow);
+    expect(shadow(el).querySelector('textarea')).toBeNull();
+    el.client = noChat;
+    await flush();
+    expect(shadow(el).querySelector('textarea')).toBeNull();
+    release();
+    await flush();
+    // The slow client's "available" answer arrives last but belongs to the old client.
+    expect(shadow(el).querySelector('textarea')).toBeNull();
+    expect(slow.chat).not.toHaveBeenCalled();
+  });
+
+  it('re-checks availability when `client` is assigned after connecting', async () => {
+    const { client: noChat } = fakeClient({ chat: null });
+    const el = await mountChat(noChat);
+    expect(shadow(el).querySelector('textarea')).toBeNull();
+    const { client, chat } = fakeClient();
+    el.client = client;
+    await flush();
+    expect(shadow(el).querySelector('textarea')).not.toBeNull();
+    await el.ask('hello');
+    expect(chat).toHaveBeenCalledTimes(1);
+  });
+
   it('aborts a pending request when removed from the page', async () => {
     let signal: AbortSignal | undefined;
     const { client } = fakeClient({ chat: (_req, s) => new Promise((_r, reject) => ((signal = s), s?.addEventListener('abort', () => reject(new DOMException('a', 'AbortError'))))) });
