@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: complete
 approved:
 gate-iterations: 3
 user-approved: true (user: "ok, keep going" after gate escalation; round-3 blockers addressed)
@@ -310,4 +310,4 @@ Everything is additive. `DbxClient.chat` and `HealthInfo.chat` are optional, so 
 - `pnpm chat:eval` against databricks-claude-sonnet-5-5: 8/8 cases passed 3/3 runs, no prompt revisions.
 - Playwright on both demos (live): answers from page data; query requests get the fixed reply; no `/query` requests during chat; mock mode shows the unavailable message.
 - Adversarial review: no blocking findings; should-fix items (docs "exactly" wording, invalid `scope` selector) and nits (Clear/endpoint while pending, upstream text in logs) fixed in 24149db. Left as-is: DBX_CHAT_MODEL validated even when chat is off (fail-fast on typos); conversationBytes counts raw rather than JSON-escaped bytes (only exceeds the limit with control-character-heavy history).
-- Remaining: human checkpoint, push, stacked PR (base feat/dbx-widgets, closes #3), close dbxw-5vd, mark plan complete.
+- Done: pushed feat/dbx-chat; PR #4 opened (base feat/dbx-widgets, closes #3); dbxw-5vd closed.
