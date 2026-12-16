@@ -195,6 +195,37 @@ describe('<dbx-chat>', () => {
     expect(input.disabled).toBe(false);
   });
 
+  it('Clear during a pending request aborts it and leaves the conversation empty', async () => {
+    let signal: AbortSignal | undefined;
+    const { client } = fakeClient({
+      chat: (_req, s) => new Promise((_r, reject) => ((signal = s), s?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))),
+    });
+    const el = await mountChat(client);
+    const first = el.ask('slow');
+    await flush(1);
+    el.clear();
+    await first;
+    expect(signal?.aborted).toBe(true);
+    expect(messages(el)).toEqual([]);
+    expect(el.history).toEqual([]);
+    expect(shadow(el).querySelector('textarea')!.disabled).toBe(false);
+  });
+
+  it('changing endpoint aborts a pending request', async () => {
+    let signal: AbortSignal | undefined;
+    const { client } = fakeClient({
+      chat: (_req, s) => new Promise((_r, reject) => ((signal = s), s?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))),
+    });
+    const el = await mountChat(client);
+    const first = el.ask('slow');
+    await flush(1);
+    el.setAttribute('endpoint', '/other');
+    await first;
+    await flush();
+    expect(signal?.aborted).toBe(true);
+    expect(shadow(el).querySelector('textarea')!.disabled).toBe(false);
+  });
+
   it('aborts a pending request when removed from the page', async () => {
     let signal: AbortSignal | undefined;
     const { client } = fakeClient({ chat: (_req, s) => new Promise((_r, reject) => ((signal = s), s?.addEventListener('abort', () => reject(new DOMException('a', 'AbortError'))))) });
@@ -243,6 +274,17 @@ describe('<dbx-chat>', () => {
     const { client } = fakeClient();
     const el = await mountChat(client, { scope: '#scoped' });
     expect(el.collectSnapshots().map((s) => s.title)).toEqual(['Inside']);
+  });
+
+  it('an invalid `scope` selector falls back to the whole document instead of breaking', async () => {
+    installFetch(() => result([[KPI_ALIAS, 'DECIMAL']], [[1]]));
+    await mount('dbx-kpi', { source: 'invoices', label: 'Anywhere' });
+    const { client, chat } = fakeClient();
+    const el = await mountChat(client, { scope: '#1bad' });
+    expect(el.collectSnapshots().map((s) => s.title)).toEqual(['Anywhere']);
+    await el.ask('hi');
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(messages(el).at(-1)).toEqual(['assistant', 'ok']);
   });
 
   it('trims a large page before sending', async () => {

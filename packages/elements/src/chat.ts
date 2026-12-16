@@ -70,6 +70,8 @@ export class DbxChat extends HTMLElementBase {
   readonly #form: HTMLFormElement;
   #history: ChatTurn[] = [];
   #pending: AbortController | undefined;
+  /** Bumped by clear(), so a request cancelled by Clear leaves no note behind. */
+  #generation = 0;
   #available = false;
 
   constructor() {
@@ -110,7 +112,10 @@ export class DbxChat extends HTMLElementBase {
 
   attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null): void {
     if (oldValue === newValue) return;
-    if (name === 'endpoint' && this.isConnected) void this.#checkAvailability();
+    if (name === 'endpoint' && this.isConnected) {
+      this.#pending?.abort(); // the pending answer belongs to the old endpoint
+      void this.#checkAvailability();
+    }
     this.#render();
   }
 
@@ -121,6 +126,8 @@ export class DbxChat extends HTMLElementBase {
 
   /** Forget the conversation. */
   clear(): void {
+    this.#generation++;
+    this.#pending?.abort();
     this.#history = [];
     this.#log.replaceChildren();
   }
@@ -128,7 +135,12 @@ export class DbxChat extends HTMLElementBase {
   /** The snapshots the next question would send: every dbx widget under `scope` that is showing something. */
   collectSnapshots(): WidgetSnapshot[] {
     const selector = this.getAttribute('scope')?.trim();
-    const scope: ParentNode = (selector ? document.querySelector(selector) : null) ?? document;
+    let scope: ParentNode = document;
+    try {
+      if (selector) scope = document.querySelector(selector) ?? document;
+    } catch {
+      // An invalid selector must not break the chat: fall back to the whole document.
+    }
     const out: WidgetSnapshot[] = [];
     for (const el of scope.querySelectorAll('*')) {
       if (el instanceof DbxElement) {
@@ -148,6 +160,7 @@ export class DbxChat extends HTMLElementBase {
     const history = this.#history;
     const context = limitSnapshots(this.collectSnapshots(), conversationBytes(q, history));
     const controller = new AbortController();
+    const generation = this.#generation;
     this.#pending = controller;
     this.#input.value = '';
     this.#append('user', q);
@@ -161,8 +174,11 @@ export class DbxChat extends HTMLElementBase {
       this.dispatchEvent(new CustomEvent('dbx-chat-answer', { detail: { question: q, response: res }, bubbles: true, composed: true }));
     } catch (err) {
       pending.remove();
-      const cancelled = controller.signal.aborted || isAbortError(err);
-      this.#append(cancelled ? 'note' : 'error', cancelled ? 'Cancelled.' : err instanceof DbxError || err instanceof Error ? err.message : String(err));
+      // Cleared while pending: leave the emptied conversation empty.
+      if (generation === this.#generation) {
+        const cancelled = controller.signal.aborted || isAbortError(err);
+        this.#append(cancelled ? 'note' : 'error', cancelled ? 'Cancelled.' : err instanceof DbxError || err instanceof Error ? err.message : String(err));
+      }
     } finally {
       this.#pending = undefined;
       this.#setBusy(false);
@@ -193,7 +209,7 @@ export class DbxChat extends HTMLElementBase {
       const retry = status.retry ? h('button', { type: 'button', class: 'btn', 'data-action': 'retry', onclick: () => void this.#checkAvailability() }, 'Retry') : null;
       this.#body.replaceChildren(h('div', { class: 'unavailable', role: 'status', part: 'unavailable' }, status.message, retry ? ' ' : '', retry));
     }
-    this.#setBusy(false);
+    this.#setBusy(Boolean(this.#pending));
   }
 
   #widgetNote(n: number): string {

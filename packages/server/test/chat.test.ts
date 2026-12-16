@@ -278,6 +278,16 @@ describe('POST /chat', () => {
     expect(await res.json()).toEqual({ error: 'The chat model is busy; try again shortly', code: 'RATE_LIMITED' });
   });
 
+  it('logs upstream failures by code and status only, never the upstream text', async () => {
+    const cause = Object.assign(new Error('getaddrinfo ENOTFOUND secret-workspace.example.test'), { status: 503 });
+    const base = await start({ chat: fakeModel(async () => Promise.reject(new ChatUpstreamError('CHAT_UPSTREAM', { cause }))) });
+    expect((await post(`${base}/chat`, request)).status).toBe(502);
+    expect(logger.error).toHaveBeenCalledTimes(1);
+    const logged = logger.error.mock.calls[0]!.map(String).join(' ');
+    expect(logged).toContain('CHAT_UPSTREAM (HTTP 503)');
+    expect(logged).not.toContain('secret-workspace');
+  });
+
   it('applies CORS to /chat like the other routes', async () => {
     const base = await start({ chat: fakeModel() }, { ...DBX_ENV, DBX_ALLOWED_ORIGINS: 'https://app.test' });
     const ok = await fetch(`${base}/chat`, { method: 'OPTIONS', headers: { Origin: 'https://app.test', 'Access-Control-Request-Method': 'POST' } });

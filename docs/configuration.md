@@ -114,7 +114,7 @@ A `QuerySpec` is structured JSON, never SQL:
 
 - `context` holds the widgets' snapshots: what each one displays, with formatted values. The components build it; you only need this to call the route yourself.
 - Limits: question up to 1,000 characters; history up to 10 turns of up to 4,000 characters each, alternating and starting with `user`; up to 100 widgets and 1,000 rows per widget; body up to 320 KB. The components trim to 30 widgets, 200 rows each and about 300 KB before sending.
-- `pageOnly: true` means the question needed data that isn't on the page. `answer` is then exactly *"I can only use the data provided on the page, so I can't run new queries or fetch other data."*
+- `pageOnly: true` means the question needed data that isn't on the page. `answer` is then *"I can only use the data provided on the page, so I can't run new queries or fetch other data."*, alone for requests to query or fetch data, or after one sentence saying what the page doesn't show.
 - `refused: true` means the model declined. `truncated: true` means the answer hit the length limit.
 - Errors: 400 `INVALID_CHAT_REQUEST`, 413 `TOO_LARGE`, 429 `RATE_LIMITED`, 502 `UPSTREAM_PERMISSION`, `CHAT_MODEL_NOT_FOUND` or `CHAT_UPSTREAM`, 503 `CHAT_UNAVAILABLE` (mock mode or `DBX_CHAT=false`), 504 `TIMEOUT` (90 s).
 

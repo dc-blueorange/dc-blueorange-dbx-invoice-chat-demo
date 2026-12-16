@@ -192,7 +192,11 @@ export function createApp(opts: AppOptions): express.Express {
   api.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
     const apiErr = toApiError(err);
     if (apiErr.code === 'TIMEOUT' && err instanceof ChatTimeoutError) log.warn(`[dbx-widgets] ${req.method} ${req.originalUrl}: chat deadline exceeded`);
-    else if (apiErr.status >= 500) log.error(`[dbx-widgets] ${req.method} ${req.originalUrl} failed:`, err);
+    // Chat upstream errors wrap SDK errors whose text can quote the workspace host: log the code and status only.
+    else if (err instanceof ChatUpstreamError) {
+      const status = (err.cause as { status?: number } | undefined)?.status;
+      log.error(`[dbx-widgets] ${req.method} ${req.originalUrl} failed: ${err.code}${status ? ` (HTTP ${status})` : ''}`);
+    } else if (apiErr.status >= 500) log.error(`[dbx-widgets] ${req.method} ${req.originalUrl} failed:`, err);
     if (!res.headersSent) res.status(apiErr.status).json({ error: apiErr.message, code: apiErr.code });
   });
 
