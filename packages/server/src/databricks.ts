@@ -21,7 +21,8 @@ export class DatabricksError extends Error {
 export interface DatabricksClientOptions {
   host: string;
   auth: Auth;
-  warehouseId: string;
+  /** Explicit SQL warehouse id, or a Genie space whose warehouse is looked up on first use. */
+  warehouse: { id: string } | { genieSpaceId: string };
   /** Overall deadline for a statement, seconds. */
   timeoutS: number;
   fetch?: typeof fetch;
@@ -55,6 +56,9 @@ interface ResultChunk {
 
 const RUNNING = new Set(['PENDING', 'RUNNING']);
 
+/** Deadline for the one-off Genie space lookup, independent of query timeouts. */
+export const WAREHOUSE_LOOKUP_TIMEOUT_MS = 15_000;
+
 /** The Statement API accepts wait_timeout of 0 or 5–50 seconds. */
 export function waitTimeout(timeoutS: number): string {
   return `${Math.min(50, Math.max(5, Math.floor(timeoutS)))}s`;
@@ -62,6 +66,7 @@ export function waitTimeout(timeoutS: number): string {
 
 export class DatabricksClient {
   private cachedToken: { token: string; exp: number } | null = null;
+  private warehousePromise: Promise<string> | null = null;
   private readonly fetchImpl: typeof fetch;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
@@ -138,6 +143,31 @@ export class DatabricksClient {
     return (await res.json()) as T;
   }
 
+  /**
+   * The SQL warehouse to run statements on. With a Genie space configured, the space's warehouse is fetched
+   * once; concurrent callers share the in-flight request, and a failed lookup is retried on the next call.
+   */
+  warehouseId(): Promise<string> {
+    const w = this.opts.warehouse;
+    if ('id' in w) return Promise.resolve(w.id);
+    if (!this.warehousePromise) {
+      this.warehousePromise = this.api<{ warehouse_id?: string }>(
+        `/api/2.0/genie/spaces/${encodeURIComponent(w.genieSpaceId)}`,
+        {},
+        this.now() + WAREHOUSE_LOOKUP_TIMEOUT_MS,
+      ).then(
+        (space) => {
+          if (!space.warehouse_id) throw new DatabricksError('Genie space has no SQL warehouse', 'NO_WAREHOUSE');
+          return space.warehouse_id;
+        },
+      );
+      this.warehousePromise.catch(() => {
+        this.warehousePromise = null;
+      });
+    }
+    return this.warehousePromise;
+  }
+
   /** Best-effort cancel with its own short deadline (it often runs after the query deadline has passed). */
   private async cancel(statementId: string): Promise<void> {
     try {
@@ -148,14 +178,16 @@ export class DatabricksClient {
   }
 
   async execute(sql: string, parameters: StatementParameter[], opts: ExecuteOptions): Promise<StatementRows> {
+    const warehouseId = await this.warehouseId();
     const deadline = this.now() + this.opts.timeoutS * 1000;
     const cancelled = () => new DatabricksError('Query cancelled', 'CANCELLED');
+    if (opts.signal?.aborted) throw cancelled();
     let resp = await this.api<StatementResponse>(
       '/api/2.0/sql/statements',
       {
         method: 'POST',
         body: JSON.stringify({
-          warehouse_id: this.opts.warehouseId,
+          warehouse_id: warehouseId,
           statement: sql,
           parameters,
           wait_timeout: waitTimeout(this.opts.timeoutS),

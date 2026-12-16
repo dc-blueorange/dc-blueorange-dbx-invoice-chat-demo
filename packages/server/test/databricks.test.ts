@@ -25,7 +25,7 @@ function client(handlers: Handler[], overrides: Partial<ConstructorParameters<ty
   const c = new DatabricksClient({
     host: 'https://ws.test',
     auth: { kind: 'pat', token: 'dapi-x' },
-    warehouseId: 'wh1',
+    warehouse: { id: 'wh1' },
     timeoutS: 30,
     fetch: f.fetch,
     sleep: async (ms) => {
@@ -42,6 +42,63 @@ describe('waitTimeout', () => {
     expect(waitTimeout(2)).toBe('5s');
     expect(waitTimeout(30)).toBe('30s');
     expect(waitTimeout(600)).toBe('50s');
+  });
+});
+
+describe('Genie space warehouse lookup', () => {
+  const SPACE = { warehouse: { genieSpaceId: 'sp1' } };
+  const ok = () => json({ statement_id: 's', status: { state: 'SUCCEEDED' }, manifest: MANIFEST, result: { data_array: [] } });
+
+  it('resolves the warehouse from the space once and reuses it', async () => {
+    const { c, calls } = client([() => json({ space_id: 'sp1', warehouse_id: 'wh-genie' }), ok, ok], SPACE);
+    await c.execute('SELECT 1', [], { maxRows: 10 });
+    await c.execute('SELECT 2', [], { maxRows: 10 });
+    expect(calls.map((x) => x.url)).toEqual([
+      'https://ws.test/api/2.0/genie/spaces/sp1',
+      'https://ws.test/api/2.0/sql/statements',
+      'https://ws.test/api/2.0/sql/statements',
+    ]);
+    expect((calls[1]!.body as { warehouse_id: string }).warehouse_id).toBe('wh-genie');
+    expect((calls[2]!.body as { warehouse_id: string }).warehouse_id).toBe('wh-genie');
+  });
+
+  it('shares one in-flight lookup between concurrent callers', async () => {
+    const { c, calls } = client([() => json({ warehouse_id: 'wh-genie' })], SPACE);
+    expect(await Promise.all([c.warehouseId(), c.warehouseId(), c.warehouseId()])).toEqual(['wh-genie', 'wh-genie', 'wh-genie']);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('maps a 403 to a permission error and retries the lookup next time', async () => {
+    const { c, calls } = client(
+      [() => json({ error_code: 'PERMISSION_DENIED', message: 'no access to space' }, 403), () => json({ warehouse_id: 'wh-genie' })],
+      SPACE,
+    );
+    await expect(c.warehouseId()).rejects.toMatchObject({ code: 'PERMISSION_DENIED', httpStatus: 403 });
+    expect(await c.warehouseId()).toBe('wh-genie');
+    expect(calls).toHaveLength(2);
+  });
+
+  it('fails clearly when the space has no warehouse', async () => {
+    const { c } = client([() => json({ space_id: 'sp1' })], SPACE);
+    await expect(c.warehouseId()).rejects.toMatchObject({ code: 'NO_WAREHOUSE' });
+  });
+
+  it('uses an OAuth token for the lookup and skips it when an id is configured', async () => {
+    const { c, calls } = client(
+      [() => json({ access_token: 'oauth-tok', expires_in: 3600 }), () => json({ warehouse_id: 'wh-genie' })],
+      { ...SPACE, auth: { kind: 'oauth', clientId: 'id', clientSecret: 'sec' } },
+    );
+    expect(await c.warehouseId()).toBe('wh-genie');
+    expect((calls[1]!.init.headers as Record<string, string>).Authorization).toBe('Bearer oauth-tok');
+    const explicit = client([]);
+    expect(await explicit.c.warehouseId()).toBe('wh1');
+    expect(explicit.calls).toHaveLength(0);
+  });
+
+  it('executor.prepare resolves via the space without leaking ids', async () => {
+    const { c } = client([() => json({ warehouse_id: 'wh-genie' })], SPACE);
+    const exec = createDatabricksExecutor(loadConfig({ DATABRICKS_HOST: 'h', DATABRICKS_TOKEN: 't', GENIE_SPACE_ID: 'sp1' }), c);
+    expect(await exec.prepare!()).toBe('warehouse resolved from Genie space');
   });
 });
 
@@ -177,7 +234,7 @@ describe('Databricks executor', () => {
     const exec = createDatabricksExecutor(config, c);
     const res = await exec.execute({ source: 'invoices' }, config.sources.get('invoices')!);
     expect(res).toEqual({ columns: MANIFEST.schema.columns.map((x) => ({ name: x.name, type: x.type_name })), rows: [['a', 1.5], ['b', null]], truncated: true });
-    expect((calls[0]!.body as { statement: string }).statement).toBe('SELECT * FROM `main`.`invoices`.`invoices` LIMIT 3');
+    expect((calls[0]!.body as { statement: string }).statement).toBe('SELECT * FROM `dbx_demos`.`invoices`.`v_invoice_detail` LIMIT 3');
   });
 
   it('requires full config', () => {

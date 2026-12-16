@@ -8,6 +8,8 @@ import { buildSql } from './sql.js';
 export interface Executor {
   readonly mode: ServerConfig['mode'];
   execute(spec: QuerySpec, source: SourceConfig, opts?: { signal?: AbortSignal }): Promise<QueryResult>;
+  /** Optional warm-up (e.g. resolve the SQL warehouse); returns a short, secret-free status line. */
+  prepare?(): Promise<string>;
 }
 
 /** Apply the server row cap: keep at most `cap` rows and flag whether more existed. */
@@ -16,12 +18,15 @@ function capRows<T>(rows: T[], cap: number, detect: boolean): { rows: T[]; trunc
 }
 
 export function createDatabricksExecutor(config: ServerConfig, client?: DatabricksClient): Executor {
-  if (!config.host || !config.auth || !config.warehouseId) throw new Error('Databricks executor requires host, auth and warehouseId');
-  const dbx =
-    client ??
-    new DatabricksClient({ host: config.host, auth: config.auth, warehouseId: config.warehouseId, timeoutS: config.queryTimeoutS });
+  const warehouse = config.warehouseId ? { id: config.warehouseId } : config.genieSpaceId ? { genieSpaceId: config.genieSpaceId } : undefined;
+  if (!config.host || !config.auth || !warehouse) throw new Error('Databricks executor requires host, auth and a warehouse (DATABRICKS_WAREHOUSE_ID or GENIE_SPACE_ID)');
+  const dbx = client ?? new DatabricksClient({ host: config.host, auth: config.auth, warehouse, timeoutS: config.queryTimeoutS });
   return {
     mode: 'databricks',
+    async prepare() {
+      await dbx.warehouseId();
+      return 'id' in warehouse ? 'warehouse ready' : 'warehouse resolved from Genie space';
+    },
     async execute(spec, source, opts) {
       const built = buildSql(spec, source, config.maxRows);
       const res = await dbx.execute(built.sql, built.parameters, { maxRows: config.maxRows, signal: opts?.signal });

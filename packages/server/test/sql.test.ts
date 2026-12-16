@@ -8,7 +8,7 @@ const build = (spec: QuerySpec, maxRows = 1000) => buildSql(validateQuerySpec(sp
 describe('buildSql', () => {
   it('selects everything with a truncation probe when no limit is given', () => {
     expect(build({ source: 'invoices' })).toEqual({
-      sql: 'SELECT * FROM `main`.`invoices`.`invoices` LIMIT 1001',
+      sql: 'SELECT * FROM `dbx_demos`.`invoices`.`v_invoice_detail` LIMIT 1001',
       parameters: [],
       rowCap: 1000,
       detectTruncation: true,
@@ -33,7 +33,7 @@ describe('buildSql', () => {
       offset: 50,
     });
     expect(q.sql).toBe(
-      'SELECT `invoice_id`, `total_amount` FROM `main`.`invoices`.`invoices` ' +
+      'SELECT `invoice_id`, `total_amount` FROM `dbx_demos`.`invoices`.`v_invoice_detail` ' +
         'WHERE `status` IN (:p0, :p1) AND `total_amount` >= :p2 AND `line_count` < :p3 AND `is_disputed` = :p4 ' +
         'AND `customer_name` LIKE :p5 AND `paid_at` IS NULL AND `due_date` IS NOT NULL ' +
         'ORDER BY `total_amount` DESC, `invoice_id` ASC LIMIT 25 OFFSET 50',
@@ -65,7 +65,7 @@ describe('buildSql', () => {
     });
     expect(q.sql).toBe(
       'SELECT `status`, SUM(`balance_due`) AS `balance`, COUNT(*) AS `n`, COUNT(DISTINCT `customer_id`) AS `customers`, AVG(`total_amount`) AS `avg_total` ' +
-        'FROM `main`.`invoices`.`invoices` GROUP BY `status` ORDER BY `balance` DESC LIMIT 10',
+        'FROM `dbx_demos`.`invoices`.`v_invoice_detail` GROUP BY `status` ORDER BY `balance` DESC LIMIT 10',
     );
   });
 
@@ -81,7 +81,7 @@ describe('buildSql', () => {
     it.each(nasty)('never interpolates the value %j into SQL', (value) => {
       const q = build({ source: 'invoices', filters: [{ column: 'status', op: '=', value }, { column: 'x', op: 'in', value: [value, 'b'] }] });
       expect(q.sql).not.toContain(value);
-      expect(q.sql).toBe('SELECT * FROM `main`.`invoices`.`invoices` WHERE `status` = :p0 AND `x` IN (:p1, :p2) LIMIT 1001');
+      expect(q.sql).toBe('SELECT * FROM `dbx_demos`.`invoices`.`v_invoice_detail` WHERE `status` = :p0 AND `x` IN (:p1, :p2) LIMIT 1001');
       expect(q.parameters.map((p) => p.value)).toEqual([value, value, 'b']);
     });
 

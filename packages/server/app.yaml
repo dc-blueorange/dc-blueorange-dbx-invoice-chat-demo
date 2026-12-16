@@ -1,21 +1,28 @@
 # Databricks App manifest for the dbx-widgets proxy.
 # `pnpm build:app` copies this file into dist-app/ next to the bundled server.mjs.
 #
-# Before deploying, add a SQL warehouse resource to the app with the key
-# "sql-warehouse" and give the app's service principal SELECT on the tables.
+# It uses the same setup as the invoice-chat app: add the Genie space as an app
+# resource with the key "genie-space", and the server runs queries on that
+# space's SQL warehouse. Give the app's service principal:
+#   - CAN RUN on the Genie space (to look up its warehouse)
+#   - CAN USE on that SQL warehouse
+#   - SELECT on the tables and views below (dbx_demos.invoices.*)
 # Databricks Apps injects DATABRICKS_HOST, DATABRICKS_CLIENT_ID,
 # DATABRICKS_CLIENT_SECRET and DATABRICKS_APP_PORT; the server reads all four.
 command: ['node', 'server.mjs']
 
 env:
-  - name: DATABRICKS_WAREHOUSE_ID
-    valueFrom: sql-warehouse
+  - name: GENIE_SPACE_ID
+    valueFrom: genie-space
+  # Or name the warehouse directly (add a SQL warehouse resource with key "sql-warehouse"):
+  # - name: DATABRICKS_WAREHOUSE_ID
+  #   valueFrom: sql-warehouse
   - name: DBX_MOCK
     value: 'false'
   - name: DBX_CATALOG
-    value: 'main'
+    value: 'dbx_demos'
   - name: DBX_SCHEMA
     value: 'invoices'
   # Point a logical source at a different table or view:
   # - name: DBX_SOURCE_INVOICES
-  #   value: 'finance.ar.invoices_v'
+  #   value: 'finance.ar.v_invoice_detail'

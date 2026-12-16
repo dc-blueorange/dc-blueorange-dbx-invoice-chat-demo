@@ -30,7 +30,7 @@ describe('API routes (mock mode)', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     expect(res.headers.get('x-powered-by')).toBeNull();
-    expect(await res.json()).toEqual({ ok: true, mode: 'mock', sources: ['invoices', 'invoice_lines', 'customers', 'payments', 'ar_aging'] });
+    expect(await res.json()).toEqual({ ok: true, mode: 'mock', sources: ['invoices', 'invoice_lines', 'customers', 'payments', 'ar_aging', 'monthly_sales'] });
   });
 
   it('GET /sources hides fully-qualified names unless DBX_EXPOSE_FQN', async () => {
@@ -38,7 +38,7 @@ describe('API routes (mock mode)', () => {
     expect((await (await fetch(`${base}/api/dbx/sources`)).json())[0]).toEqual({ name: 'invoices' });
     await new Promise<void>((r) => server!.close(() => r()));
     base = await start({ DBX_EXPOSE_FQN: 'true' });
-    expect((await (await fetch(`${base}/api/dbx/sources`)).json())[0]).toEqual({ name: 'invoices', fqn: 'main.invoices.invoices' });
+    expect((await (await fetch(`${base}/api/dbx/sources`)).json())[0]).toEqual({ name: 'invoices', fqn: 'dbx_demos.invoices.v_invoice_detail' });
   });
 
   it('POST /query returns typed rows', async () => {

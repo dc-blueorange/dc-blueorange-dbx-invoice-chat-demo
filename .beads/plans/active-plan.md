@@ -1,189 +1,100 @@
 ---
-status: complete
-approved: 2026-12-16
+status: in-progress
+approved:
 gate-iterations: 2
-user-approved: true
-title: Embeddable Databricks data widgets (vanilla TS Web Components + React)
-created: 2026-12-16
+user-approved: false
+title: Rewire dbx-widgets demo to invoice-chat's Databricks connection (dbx_demos.invoices)
+tracks: dbxw-h7s.6 (BEADS), PR #2 (branch feat/dbx-widgets)
 ---
 
-# Plan: `dbx-widgets` — embeddable Databricks data components
+# Plan: run the dbx-widgets demo on the real Databricks data used by invoice-chat/
 
-## Goal
-A library of JavaScript components that can be dropped into any web page (one `<script>` tag, or an npm
-import in React) and render data fetched from Databricks. Workspace, catalog, schema, and the tables/views
-the components may read are configured by environment variables with sensible defaults.
+## User request
+"rewire it [the dbx-widgets demo] to use the databricks connections and setup found in the example code in the invoice-chat/ demo."
 
-## Decisions (confirmed with user)
-- **Data path: proxy server.** Browsers never hold a Databricks token. A small Node proxy (runnable locally
-  and deployable as a Databricks App) holds credentials, resolves env config, and runs *structured,
-  allow-listed* queries via the Databricks SQL Statement Execution API. Components call the proxy.
-- **Embedding: Web Components (vanilla TS, IIFE bundle) + React package.**
-- **Components v1:** data table, KPI card, chart (bar/line), invoice list, invoice detail.
-- **Defaults:** real workspace auth is currently invalid, so defaults are placeholders
-  (`main` / `invoices` / `invoices` …) and a **mock mode** serves deterministic sample invoice data.
-  Real defaults are swapped in later after the user re-authenticates (follow-up task).
-- Existing untracked `invoice-chat/` (Genie chat app) is NOT modified; its auth pattern (PAT or SP OAuth
-  client-credentials) is reused in the proxy.
+## User decisions (AskUserQuestion)
+1. Credentials: read `invoice-chat/.env` directly (server loads an env file named by `DBX_ENV_FILE`; root script `pnpm dev:live` points it there). Nothing copied.
+2. Warehouse: if `DATABRICKS_WAREHOUSE_ID` is unset but `GENIE_SPACE_ID` is set, resolve the warehouse from the Genie space (`GET /api/2.0/genie/spaces/{id}` → `warehouse_id`). No warehouse id in the public repo.
+3. Mock data: reshape to mirror the real `dbx_demos.invoices` schema; defaults change so one demo page works in mock and live.
+4. Tracking: continue on `feat/dbx-widgets` / PR #2 under BEADS `dbxw-h7s.6`; no new GitHub issue.
 
-## Revision notes (gate iteration 2)
-- Added typed result coercion (Databricks JSON_ARRAY returns strings) — core `coerceRows`, applied server-side, tested with string fixtures (WU1 DoD6, WU2 DoD3).
-- Empty / null-aggregate / not-found / truncated states specified and tested for ALL components (WU3 DoD3, WU4 DoD3).
-- Static serving of the bundle + demo moved out of WU2 into WU5 (WU2 exposes `createApp({ config, staticDirs })`); WU5 depends on WU3.
-- Databricks client: terminal FAILED/CANCELED/CLOSED, overall deadline + cancel, `wait_timeout` clamped to 5–50s, 401 → one token refresh, multi-chunk follow-up.
-- IIFE filename fixed to `dbx-widgets.js`; internal packages export TS source (no prebuild needed for typecheck/tests).
-- `app.yaml` owned by WU5 only; Databricks App deploy uses a self-contained bundled output (no pnpm workspace resolution at deploy time).
-- Root `pnpm-workspace.yaml` lists only `packages/*` and `examples/*`; `invoice-chat/` stays outside it (verified in WU1). WU5 replaces the existing one-line root README.
-- React stays native (not wrappers around custom elements) because the user asked for React specifically, and React 18 custom-element event/prop interop needs per-component ref plumbing anyway. To keep the cost down, all view-model logic (spec builders, sort/page state → QuerySpec, chart geometry, KPI value extraction, empty/not-found detection) lives in core and is shared, so each renderer is thin.
+## Findings (verified read-only with invoice-chat's token)
+- invoice-chat (`invoice-chat/src/genie.ts`): `DATABRICKS_HOST` (scheme optional) + `DATABRICKS_TOKEN`, or `DATABRICKS_CLIENT_ID/SECRET` OAuth M2M (`/oidc/v1/token`); `GENIE_SPACE_ID` from `.env` locally / `valueFrom: genie-space` in its app.yaml. The proxy's auth already supports both.
+- Genie space "Invoice Data Explorer Hub": warehouse_id set; tables in `dbx_demos.invoices`: invoices, invoice_lines, customers, payments, credit_notes, products, salespeople, demo_metadata, views v_ar_aging, v_customer_payment_behavior, v_invoice_detail, v_monthly_sales, v_product_sales.
+- Schema facts that differ from current defaults/mock:
+  - `invoices` has no customer_name; `v_invoice_detail` = invoices + customer_name, bill_to_customer_name, salesperson_name, etc. IDs are LONG; invoice_number like `INV-000123`.
+  - status values: `Paid`, `Open`, `Partially Paid`, `Overdue`, `Written Off`. Space instructions: open AR = balance_due > 0; past due = status 'Overdue'; who owes = bill_to_customer.
+  - `invoice_lines`: invoice_line_id (no line_number), invoice_id, product_id, description, quantity, unit_price, line_amount (ex tax), tax_amount, line_total.
+  - `payments`: payment_id, payment_reference (`PMT-…`), invoice_id, customer_id, bill_to_customer_id, payment_date, amount, payment_method.
+  - `v_ar_aging`: wide — bill_to_customer_name, total_open, current_amt, past_due_1_30, past_due_31_60, past_due_61_90, past_due_90_plus, overdue_invoice_count, oldest_days_past_due.
+  - `v_monthly_sales`: month TIMESTAMP, invoices, sales_excl_tax, sales_incl_tax, credits, gross_profit.
+  - as-of date 2026-12-15 (same as current sample's SAMPLE_AS_OF).
+- Verified live (read-only SQL on the space's warehouse, gate iteration 1):
+  - TIMESTAMP in JSON_ARRAY is `"2023-07-01T00:00:00.000Z"` (UTC midnight). v_monthly_sales: 42 months 2023-07..2026-12.
+  - `invoice_id = :p0` with a STRING param '1' against BIGINT matches (implicit cast works).
+  - Status counts: Paid 67026, Open 1616, Overdue 1138, Written Off 729, Partially Paid 1. 70,510 invoices 2023-07-18..2026-12-15.
+  - sum(invoice_lines.line_total) == invoices.total_amount for every invoice (line_amount excludes tax).
+  - Every DEFAULT_INVOICE_COLUMNS field exists in v_invoice_detail with the same name: invoice_id, invoice_number, customer_name, invoice_date, due_date, total_amount, balance_due, status. DEFAULT_LINE_COLUMNS: invoice_id, description, quantity, unit_price exist; `line_number` does not (→ invoice_line_id); `line_amount` exists but excludes tax (→ line_total so lines sum to the header total).
 
-## Architecture
+## Decisions recorded in revision 1
+- Invoice list/detail customer = `customer_name` (the store on the invoice, as today); the "who owes" chart uses `bill_to_customer_name` per the space instructions.
+- Line defaults: `line` → `invoice_line_id` (shown as "Line ID", no ordinal logic), `amount` → `line_total`.
+- Mock sample tables stay keyed by LOGICAL source name (executor.ts:40 `sampleFor(source.name)`); add a `monthly_sales` key. Object names only change in config defaults.
+- Env loading: a small exported `readEnvFile(path, env)` in `packages/server/src/envfile.ts` using `readFileSync` + `util.parseEnv`, merging only keys not already set. Root `engines.node` raised to `>=20.12` (parseEnv); build target unchanged.
+- Logging: never print token, space id or host. `describeConfig` keeps printing an explicit warehouse id as today; when resolved from Genie it prints `warehouse: from Genie space` and, after resolution at startup, `warehouse resolved` (no id).
+- Line chart "latest N": already implemented — line charts without order-by fetch x desc + limit and plot ascending (commit f05f08d). Demo uses limit=24.
+- Gate 2 warnings adopted: `Executor` gets optional `prepare()` (databricks executor resolves the warehouse; main.ts calls it after building the executor itself and passing it to createApp); the lookup caches the in-flight promise (concurrent callers share one request); the lookup has its own 15s deadline, separate from query timeouts; `parseEnv` is imported dynamically only when DBX_ENV_FILE is set (engines stays >=20, documented that DBX_ENV_FILE needs Node >=20.12); invoice-chat/ and the zip are in .git/info/exclude; WU-A updates config/databricks/app tests' old defaults and checks only the health source list (monthly_sample data arrives in WU-B).
+- Gate 2 completeness (1 blocking, fixed in plan): describeConfig must not print the workspace host (redacted to `workspace: configured`); A1 asserts no host/token/space id in describeConfig. Relative DBX_ENV_FILE resolves against INIT_CWD (where pnpm was invoked) else cwd. WU-C also updates the stale README lines (30, 44, 48, 69, 88-89), docs/configuration.md (22, 33, 80, 122-126, 136, 138) and the examples/html snippet/comment; docs note that invoice-chat/ is local-only and how to point DBX_ENV_FILE at your own file. C1 also checks the mock run has no error states with the final demo markup.
+- Order of work: WU-A → WU-B → WU-C (sequential; A and B both touch server/test/app.test.ts).
 
-```
-pnpm workspace (root)
-packages/
-  core/      @dbx-widgets/core     isomorphic TS: QuerySpec types + validation, HTTP client for the proxy,
-                                   value formatters, chart scale/geometry helpers, sample (mock) data
-  server/    @dbx-widgets/server   Node + express: env config, source allow-list, SQL builder (parameterized),
-                                   Databricks SQL Statement API client (PAT or OAuth SP), mock backend,
-                                   CORS allow-list, serves elements bundle + HTML demo. app.yaml for Databricks Apps
-  elements/  @dbx-widgets/elements Custom elements (shadow DOM, CSS-variable theming), Vite lib build -> IIFE
-                                   `dbx-widgets.js` + ESM
-  react/     @dbx-widgets/react    `DbxProvider`, `useDbxQuery`, `<DbxTable>`, `<DbxKpi>`, `<DbxChart>`,
-                                   `<DbxInvoiceList>`, `<DbxInvoiceDetail>` (native React, shared core logic)
-examples/
-  html/      plain HTML page using <script src=".../dbx-widgets.js"> (served by the proxy at /)
-  react/     Vite React demo app (proxies /api to the server)
-```
-
-### Proxy API (contract)
-- `GET  /api/dbx/health` → `{ ok, mode: "databricks"|"mock", sources: string[] }`
-- `GET  /api/dbx/sources` → `[{ name, kind: "table"|"view" (best-effort), fqn }]` (fqn shown only if `DBX_EXPOSE_FQN=true`)
-- `POST /api/dbx/query` body = `QuerySpec` → `{ columns: [{name,type}], rows: unknown[][], truncated: boolean }`
-
-```ts
-interface QuerySpec {
-  source: string;                       // logical source name, must be in allow-list
-  select?: string[];                    // column identifiers
-  aggregates?: { fn: 'sum'|'avg'|'min'|'max'|'count'|'count_distinct'; column?: string; as: string }[];
-  groupBy?: string[];
-  filters?: { column: string; op: '='|'!='|'<'|'<='|'>'|'>='|'in'|'like'|'is_null'|'not_null'; value?: Scalar|Scalar[] }[];
-  orderBy?: { column: string; dir?: 'asc'|'desc' }[];
-  limit?: number;  offset?: number;
-}
-```
-Security rules: no raw SQL from clients; identifiers must match `^[A-Za-z_][A-Za-z0-9_]*$` and are
-backtick-quoted; `orderBy` may reference a select column or aggregate alias; all values bound as named
-parameters (`:p0…`) with inferred types; `limit` clamped to `DBX_MAX_ROWS`; `in` lists capped (100);
-JSON body limit 32kb; upstream errors logged server-side and returned as generic messages (plus Databricks
-error code); CORS only for `DBX_ALLOWED_ORIGINS`; token never sent to the browser.
-
-### Environment variables (server) — all optional, defaults in parentheses
-| Var | Purpose |
-|---|---|
-| `DATABRICKS_HOST` | workspace URL (none → mock mode) |
-| `DATABRICKS_TOKEN` *or* `DATABRICKS_CLIENT_ID`/`DATABRICKS_CLIENT_SECRET` | auth (PAT or SP OAuth, auto in Databricks Apps) |
-| `DATABRICKS_WAREHOUSE_ID` | SQL warehouse (required unless mock) |
-| `DBX_CATALOG` (`main`) / `DBX_SCHEMA` (`invoices`) | default namespace |
-| `DBX_SOURCE_<NAME>` | override object for a logical source; bare name → `catalog.schema.name`, or fully-qualified `c.s.o` |
-| default sources | `invoices`→`invoices`, `invoice_lines`→`invoice_line_items`, `customers`→`customers`, `payments`→`payments`, `ar_aging`→`v_ar_aging` |
-| `DBX_SOURCES` | extra sources: `alias=obj,alias2=cat.sch.view` |
-| `DBX_DISABLE_DEFAULT_SOURCES` (`false`) | only expose explicitly configured sources |
-| `DBX_MOCK` (`auto`) | `true` force mock, `false` force databricks, `auto` = mock when host/creds missing |
-| `DBX_MAX_ROWS` (`1000`), `DBX_QUERY_TIMEOUT_S` (`30`) | limits |
-| `DBX_ALLOWED_ORIGINS` (empty = same-origin only; `*` allowed explicitly) | CORS |
-| `PORT` / `DATABRICKS_APP_PORT` (`8000`) | listen port |
-
-Client side: element attribute `endpoint`, else `window.DbxWidgets.config.endpoint`, else `/api/dbx`.
-React: `<DbxProvider endpoint>`; React demo reads `VITE_DBX_ENDPOINT` (default `/api/dbx`).
-
-### Components
-| Element / React | Key attributes / props |
-|---|---|
-| `<dbx-table>` / `DbxTable` | `source`, `columns`, `filters` (JSON), `order-by` ("col desc"), `page-size`; sortable headers, pagination, loading/error/empty states |
-| `<dbx-kpi>` / `DbxKpi` | `source`, `agg`, `column`, `label`, `format` (number/currency/percent), `filters` |
-| `<dbx-chart>` / `DbxChart` | `source`, `type` (bar/line), `x`, `y`, `agg`, `limit`, `order-by`, `filters`; dependency-free SVG with axes + tooltips (title) |
-| `<dbx-invoice-list>` / `DbxInvoiceList` | preset table over `invoices`, status filter, emits `dbx-invoice-select` / `onSelect` |
-| `<dbx-invoice-detail>` / `DbxInvoiceDetail` | `invoice-id`; header from `invoices` + lines from `invoice_lines`; column-name mapping attrs with defaults |
-All: shadow DOM, theming via CSS custom properties (`--dbx-accent`, `--dbx-font`, …), re-fetch on attribute change, abort in-flight requests on change/disconnect, `refresh()` method, XSS-safe rendering (textContent only).
+## Constraints
+- `invoice-chat/` and `invoice-chat-app.zip` are read-only and never committed. The token is never printed, logged or committed.
+- Public repo: no workspace host, warehouse id, space id or email in code, docs, commits or PR text. Catalog/schema names (`dbx_demos.invoices`) are fine.
+- Never auto-select a Databricks CLI profile (not needed: auth comes from the env file).
+- Don't use port 8000.
 
 ## Work units
 
-### WU1 — Workspace scaffold + `@dbx-widgets/core`
-Files: root `package.json` (incl. `dev`, `build`, `test`, `typecheck` scripts used later), `pnpm-workspace.yaml`, `tsconfig.base.json`, `.gitignore` additions, `packages/core/**`
+### WU-A — Server: env file, Genie warehouse resolution, real defaults
+Files: packages/server/src/{config.ts,main.ts,executor.ts,databricks.ts,envfile.ts (new),index.ts}, packages/server/test/{config,app,databricks,envfile}.test.ts, packages/server/{.env.example,app.yaml}, scripts/build-app.mjs (text only), package.json (root script + engines).
+1. `main.ts`: if `DBX_ENV_FILE` is set, `readEnvFile(path, process.env)` (new `src/envfile.ts`) before `loadConfig`; already-set env vars win; a missing/unreadable file is a startup error naming the path only (never values). Log `env file: <path> (N vars)`.
+2. `config.ts`: read `GENIE_SPACE_ID` (validated `^[A-Za-z0-9]{1,64}$`). Live mode requires host + auth + (DATABRICKS_WAREHOUSE_ID or GENIE_SPACE_ID); explicit warehouse id wins. `ServerConfig.genieSpaceId?`. Logging per "Decisions".
+3. Defaults: `DBX_CATALOG=dbx_demos`, `DBX_SCHEMA=invoices`; default sources: invoices→v_invoice_detail, invoice_lines→invoice_lines, customers→customers, payments→payments, ar_aging→v_ar_aging, monthly_sales→v_monthly_sales.
+4. Warehouse resolution: `DatabricksClient` takes `warehouse: { id } | { genieSpaceId }` and gets an async `warehouseId()` that returns the explicit id or fetches `/api/2.0/genie/spaces/{id}` once (`warehouse_id` field; cached; a failed lookup is not cached), mapping 401/403 to the existing permission error code (→ 502 UPSTREAM_PERMISSION) and other failures to UPSTREAM_ERROR; a response with no warehouse_id → error "Genie space has no warehouse". `execute()` uses it; executor.ts no longer hard-requires `config.warehouseId`. `main.ts` triggers it once at startup and logs success or a warning (non-fatal).
+5. Root `package.json`: `"dev:live": "DBX_ENV_FILE=$PWD/invoice-chat/.env pnpm dev"`.
+6. `app.yaml`: add `GENIE_SPACE_ID valueFrom: genie-space` (same resource key as invoice-chat); keep `DATABRICKS_WAREHOUSE_ID valueFrom: sql-warehouse` as the alternative, commented; update DBX_CATALOG default and comments (the app's service principal needs CAN_RUN on the space, CAN_USE on the warehouse, SELECT on dbx_demos.invoices). `scripts/build-app.mjs` hint text if it mentions old defaults. `.env.example`: document DBX_ENV_FILE, GENIE_SPACE_ID, new defaults.
 DoD:
-1. `pnpm install`, `pnpm -r typecheck`, `pnpm -r test` run from root on a clean checkout (internal packages export `src/*.ts`, so no prebuild is needed); `pnpm-workspace.yaml` does not include `invoice-chat/` and `git status` shows `invoice-chat/` untouched.
-2. `validateQuerySpec()` rejects bad identifiers, unknown ops/aggs, non-array `in`, oversize `in`, negative/non-integer limit/offset; unit-tested.
-3. `createClient({endpoint})` posts QuerySpec, supports `AbortSignal`, surfaces server error messages; tested with mocked fetch.
-4. Formatters (number/currency/percent/date/null) and `linearScale`/`bandScale`/`niceTicks` tested.
-5. Deterministic sample dataset (invoices, invoice_lines, customers, payments, ar_aging) exported for mock mode.
-6. `coerceRows(columns, rows)` converts Databricks string values by `type_name` (INT/BIGINT/SMALLINT/TINYINT/FLOAT/DOUBLE/DECIMAL → number, BOOLEAN → boolean, null stays null, DATE/TIMESTAMP/STRING stay string); tested.
-7. Shared view-model helpers: `tableSpec(state)`, `kpiSpec`/`kpiValue(result)` (null on empty/null aggregate), `chartSpec` + `chartGeometry(rows, size)`, `invoiceListSpec`, `invoiceDetailSpecs(id)`, `parseFilters(attr)` (invalid JSON → typed error); tested.
+- A1 config tests: live with PAT + genie space and no warehouse id; live with CLIENT_ID/SECRET (OAuth, Databricks App path) + genie space; mock reason lists "DATABRICKS_WAREHOUSE_ID or GENIE_SPACE_ID"; invalid GENIE_SPACE_ID rejected; new default sources (incl. monthly_sales) and catalog asserted; describeConfig output contains no space id / token.
+- A2 databricks tests (fake fetch): warehouse resolved from space once and reused across two queries; 403 on lookup → permission error code; other failure → error, retried next query; space without warehouse_id → error; explicit id skips lookup. app.test.ts expectations updated for new sources/fqn (health list gains monthly_sales).
+- A3 envfile tests: a temp env file sets vars, does not override existing ones, missing file → error naming the path, and no error message contains a value from the file.
+- A4 server typecheck + tests green.
 
-### WU2 — `@dbx-widgets/server`
-Files: `packages/server/**` (incl. `.env.example`; NOT `app.yaml`)
-Depends: WU1
+### WU-B — Core + components: sample data mirrors dbx_demos.invoices; schema-driven UI bits
+Files: packages/core/src/{sample.ts,viewmodel.ts}, packages/core/test/*, packages/server/test/{mock,app}.test.ts, packages/elements/src/{styles.ts,invoice-list.ts,kpi.ts,table.ts}, packages/react/src/styles.ts, packages/elements/test/elements.test.ts, packages/react/test/components.test.tsx.
+1. `sample.ts` regenerated with the real column names/types for the six default sources (subset of columns is fine but every column the demos/components use must exist with the real name and type): invoices = v_invoice_detail shape (LONG ids, `INV-000123`, the five real statuses with real casing, aging_bucket, days_past_due, customer_name, bill_to_customer_name, subtotal, tax_amount, total_amount, amount_paid, balance_due), invoice_lines (invoice_line_id, line_amount, tax_amount, line_total summing to total_amount), customers, payments (payment_reference, payment_method), ar_aging (wide v_ar_aging columns), monthly_sales (month TIMESTAMP `YYYY-MM-01T00:00:00.000Z`, invoices, sales_excl_tax, sales_incl_tax, credits, gross_profit). `sampleTables()` stays keyed by logical source name (adds `monthly_sales`). Remove invoice_month.
+2. Invoice line defaults: `line` → `invoice_line_id` (label "Line ID"), `amount` → `line_total`. No ordinal logic.
+3. Status badges: `statusToken` already slugifies and `.badge.overdue` already exists; add `partially-paid` (warning) and `written-off` (muted) in elements and React styles. Keep legacy tokens.
+4. Charts: when the x column's type is DATE/TIMESTAMP, `chartPoints` (core, reads result.columns types) formats labels: if every value is a month start → "Jan 2025", else a date; formatted in UTC so UTC-midnight timestamps don't shift a month in US time zones. Elements and React both use chartPoints, so they agree.
+5. ID types: no change needed — mock already compares numeric-looking strings numerically (mock.ts:22-30) and live STRING→BIGINT was verified. Covered by a test only.
+6. JSDoc/example text that cites old values: elements/src/{invoice-list.ts,kpi.ts,table.ts}, core/src/viewmodel.ts comments → real statuses/columns.
 DoD:
-1. `loadConfig(env)` implements every env var above with defaults; tested (defaults, overrides, FQN, `DBX_SOURCES`, disable defaults, mock auto-detect, invalid identifiers in env rejected at startup).
-2. `buildSql(spec, fqn, maxRows)` returns `{ sql, parameters }` with quoted identifiers and named params; tests include injection attempts (identifier and value) proving no interpolation.
-3. Databricks client tested with mocked fetch:
-   - Statement API with `wait_timeout` clamped to 5–50s, then polling PENDING/RUNNING until the `DBX_QUERY_TIMEOUT_S` deadline, then cancel and time out.
-   - FAILED/CANCELED/CLOSED map to errors.
-   - INLINE/JSON_ARRAY with `next_chunk_internal_link` followed up to maxRows.
-   - Results passed through `coerceRows` (a string fixture comes back as typed numbers).
-   - Auth by PAT, or by OAuth client-credentials with token caching; a 401 triggers one refresh and retry.
-4. Mock backend executes the same QuerySpec (filter/group/agg/order/limit/offset) over the sample data, returns the same response shape incl. `truncated`; tested.
-5. `createApp({ config, staticDirs? })` express app: routes above, 32kb body limit, validation → 400, unknown source → 404, upstream failure → 502 generic message, CORS allow-list; route tests against an ephemeral port.
-6. `pnpm --filter @dbx-widgets/server dev` starts in mock mode with no env set and `/api/dbx/health` returns `mode: "mock"`.
+- B1 core tests: sample tables have the real column names/types for each source; statuses ⊆ real set; line_total sums to total_amount; ar_aging/monthly_sales shapes; temporal x labels (month-start TIMESTAMP → "Jan 2025" regardless of TZ; DATE → date).
+- B2 server mock tests updated to new sample; every default source returns rows in mock mode (via the app/executor); `status = 'Overdue'` and `invoice_id = '<string>'` return rows; a filter matching nothing returns zero rows without error.
+- B3 elements + React tests: partially-paid / written-off badge classes; chart with TIMESTAMP x shows month labels; existing empty-state tests (no rows, no lines) still pass.
+- B4 `pnpm -r typecheck && pnpm -r test` green.
 
-### WU3 — `@dbx-widgets/elements`
-Files: `packages/elements/**`
-Depends: WU1
+### WU-C — Demos, docs, live verification
+Files: examples/html/index.html, examples/react/src/App.tsx, README.md, docs/configuration.md.
+1. Both demos use the real semantics: KPIs = open AR (sum balance_due where balance_due > 0), overdue balance (status = 'Overdue'), overdue invoice count, average invoice (avg total_amount); bar = overdue balance by bill_to_customer_name top 10; line = monthly_sales x=month y=sales_incl_tax limit 24 (latest 24, plotted ascending — existing behaviour); invoice list + detail; payments table (payment_reference, invoice_id, payment_date, amount, payment_method); React status filter options = real statuses.
+2. Docs: README quick start gets `pnpm dev:live` ("uses invoice-chat/.env") and "for the React demo on live data run `pnpm dev:live` then `pnpm dev:react`"; configuration.md: DBX_ENV_FILE, GENIE_SPACE_ID, new defaults table, status values, line ordinal note; app deploy notes (genie-space + sql-warehouse resources).
 DoD:
-1. Five custom elements registered (guarded against double-define) with attributes listed above.
-2. Vite build emits `dist/dbx-widgets.js` (IIFE, global `DbxWidgets`) and `dist/dbx-widgets.mjs` (ESM), core bundled in.
-3. Tests (happy-dom, mocked fetch), for EVERY element:
-   - renders data, a loading state, an error state (incl. invalid `filters` JSON), and an empty state ("No data"; for the KPI, a "—" for a null aggregate);
-   - re-queries on attribute change.
-   Plus:
-   - the table's sort and pagination build the correct QuerySpec, and `truncated` shows a notice;
-   - invoice-list emits `dbx-invoice-select`;
-   - invoice-detail shows a "not found" state for an unknown id and nothing for a missing id;
-   - data values cannot inject HTML.
+- C1 mock: `pnpm dev` → both demos render all components; screenshot.
+- C2 live: `pnpm dev:live` (+ `pnpm dev:react` for the React demo) → startup log says mode databricks and warehouse resolved from Genie space; `/api/dbx/health` mode "databricks"; both demos render real data (KPIs non-empty, invoice select → detail with lines, monthly chart); screenshots; no console errors. Spot-check one KPI against a direct SQL query result (sum of balance_due where balance_due > 0).
+- C3 `pnpm build:app` still works; bundle runs in mock mode.
 
-### WU4 — `@dbx-widgets/react`
-Files: `packages/react/**`
-Depends: WU1
-DoD:
-1. `DbxProvider`, `useDbxQuery` (abort on unmount/spec change, stable spec hashing), five components with props equivalent to WU3.
-2. Builds ESM + types with React as a peer dependency (>=18).
-3. Tests (@testing-library/react), for every component:
-   - renders data, a loading state, an error state, and an empty state;
-   - the KPI shows "—" for a null aggregate;
-   - invoice-detail shows a "not found" state.
-   Plus table sorting and the invoice-select callback.
+## Then
+Adversarial review of the diff → fix → commit(s) → push to feat/dbx-widgets → update PR #2 description (no ids/hosts) → close dbxw-h7s.6.
+Human checkpoint: show live screenshots before pushing.
 
-### WU5 — Examples, docs, Databricks App packaging
-Files: `examples/**`, root `README.md` (replaces existing one-liner), `docs/configuration.md`, `packages/server/app.yaml`, `packages/server/src/main.ts` static wiring, `scripts/build-app.mjs`
-Depends: WU2, WU3, WU4
-DoD:
-1. `pnpm dev` (root) builds the elements bundle, then runs the server in mock mode. The server serves `examples/html` and `/dbx-widgets.js`; if the bundle is missing, startup logs a clear warning. All five elements render, verified by a Playwright screenshot.
-2. React demo (`examples/react`, Vite dev server proxying `/api` to the server) renders all five components, verified by screenshot.
-3. `pnpm build:app` uses esbuild to produce a self-contained `dist-app/` with:
-   - the server bundled into one file, with express inlined;
-   - the elements bundle and the HTML demo;
-   - `app.yaml`, and a `package.json` with no workspace deps.
-
-   Verified locally with `node dist-app/server.js` in mock mode. A real Databricks deploy is NOT verified, because auth is invalid; the README says so.
-4. README covers: quick start, script-tag usage, React usage, the env var table, the security model, and Databricks App deploy notes.
-
-## Validation (per WU, run by orchestrator — not trusted from subagents)
-`pnpm -r typecheck && pnpm -r test && pnpm -r build`
-
-## Human checkpoints
-- After plan review gate: present plan (now).
-- Before opening PR: visual demo + summary.
-- Follow-up (separate task): user re-authenticates Databricks profile → explore workspace for invoice tables → set real defaults.
-
-## Out of scope (v1)
-Writes/mutations, user-level (OBO) auth / row-level security passthrough, Genie chat widget, Vue/Svelte wrappers,
-npm publishing, real-data defaults (follow-up).
+## Out of scope
+Deploying the Databricks App; using Genie for NL queries in the widgets; credit_notes/products/salespeople components; changing invoice-chat.

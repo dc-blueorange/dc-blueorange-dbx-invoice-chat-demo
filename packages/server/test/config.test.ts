@@ -8,20 +8,22 @@ describe('loadConfig', () => {
     const c = loadConfig({});
     expect(c.mode).toBe('mock');
     expect(c.mockReason).toMatch(/DATABRICKS_HOST/);
-    expect(c.catalog).toBe('main');
+    expect(c.catalog).toBe('dbx_demos');
     expect(c.schema).toBe('invoices');
     expect(c.maxRows).toBe(1000);
     expect(c.queryTimeoutS).toBe(30);
     expect(c.port).toBe(8000);
     expect(c.allowedOrigins).toEqual([]);
     expect(c.exposeFqn).toBe(false);
-    expect([...c.sources.keys()]).toEqual(['invoices', 'invoice_lines', 'customers', 'payments', 'ar_aging']);
+    expect([...c.sources.keys()]).toEqual(['invoices', 'invoice_lines', 'customers', 'payments', 'ar_aging', 'monthly_sales']);
     expect(c.sources.get('invoice_lines')).toEqual({
       name: 'invoice_lines',
-      fqn: 'main.invoices.invoice_line_items',
-      sqlName: '`main`.`invoices`.`invoice_line_items`',
+      fqn: 'dbx_demos.invoices.invoice_lines',
+      sqlName: '`dbx_demos`.`invoices`.`invoice_lines`',
     });
-    expect(c.sources.get('ar_aging')!.fqn).toBe('main.invoices.v_ar_aging');
+    expect(c.sources.get('invoices')!.fqn).toBe('dbx_demos.invoices.v_invoice_detail');
+    expect(c.sources.get('ar_aging')!.fqn).toBe('dbx_demos.invoices.v_ar_aging');
+    expect(c.sources.get('monthly_sales')!.fqn).toBe('dbx_demos.invoices.v_monthly_sales');
   });
 
   it('uses Databricks mode when host, auth and warehouse are all set; normalizes host', () => {
@@ -41,19 +43,30 @@ describe('loadConfig', () => {
   it('auto mode stays mock when only the warehouse is missing', () => {
     const c = loadConfig({ DATABRICKS_HOST: 'h', DATABRICKS_TOKEN: 't' });
     expect(c.mode).toBe('mock');
-    expect(c.mockReason).toBe('missing DATABRICKS_WAREHOUSE_ID');
+    expect(c.mockReason).toBe('missing DATABRICKS_WAREHOUSE_ID or GENIE_SPACE_ID');
+  });
+
+  it('accepts a Genie space instead of a warehouse id (PAT or OAuth, like invoice-chat)', () => {
+    const pat = loadConfig({ DATABRICKS_HOST: 'h', DATABRICKS_TOKEN: 't', GENIE_SPACE_ID: '01abcDEF' });
+    expect(pat.mode).toBe('databricks');
+    expect(pat.genieSpaceId).toBe('01abcDEF');
+    expect(pat.warehouseId).toBeUndefined();
+    const oauth = loadConfig({ DATABRICKS_HOST: 'h', DATABRICKS_CLIENT_ID: 'id', DATABRICKS_CLIENT_SECRET: 's', GENIE_SPACE_ID: '01abc' });
+    expect(oauth.mode).toBe('databricks');
+    expect(oauth.auth).toEqual({ kind: 'oauth', clientId: 'id', clientSecret: 's' });
+    expect(() => loadConfig({ GENIE_SPACE_ID: '../x' })).toThrow(/GENIE_SPACE_ID/);
   });
 
   it('DBX_MOCK=true forces mock; DBX_MOCK=false requires full Databricks config', () => {
     expect(loadConfig({ ...DBX, DBX_MOCK: 'true' }).mode).toBe('mock');
     expect(loadConfig({ ...DBX, DBX_MOCK: 'false' }).mode).toBe('databricks');
-    expect(() => loadConfig({ DATABRICKS_HOST: 'h', DATABRICKS_TOKEN: 't', DBX_MOCK: 'false' })).toThrow(/missing: DATABRICKS_WAREHOUSE_ID/);
+    expect(() => loadConfig({ DATABRICKS_HOST: 'h', DATABRICKS_TOKEN: 't', DBX_MOCK: 'false' })).toThrow(/missing: DATABRICKS_WAREHOUSE_ID or GENIE_SPACE_ID/);
     expect(() => loadConfig({ DBX_MOCK: 'maybe' })).toThrow(ConfigError);
   });
 
   it('honours catalog/schema overrides for default sources', () => {
     const c = loadConfig({ DBX_CATALOG: 'finance-prod', DBX_SCHEMA: 'ar' });
-    expect(c.sources.get('invoices')!.sqlName).toBe('`finance-prod`.`ar`.`invoices`');
+    expect(c.sources.get('invoices')!.sqlName).toBe('`finance-prod`.`ar`.`v_invoice_detail`');
   });
 
   it('DBX_SOURCE_<NAME> overrides or adds sources (1, 2 or 3 part names)', () => {
@@ -63,8 +76,8 @@ describe('loadConfig', () => {
       DBX_SOURCE_REVENUE_BY_MONTH: 'gold.finance.v_revenue_monthly',
       DBX_SOURCE_EMPTY: '  ',
     });
-    expect(c.sources.get('invoices')!.fqn).toBe('main.invoices.fact_invoice');
-    expect(c.sources.get('customers')!.fqn).toBe('main.crm.dim_customer');
+    expect(c.sources.get('invoices')!.fqn).toBe('dbx_demos.invoices.fact_invoice');
+    expect(c.sources.get('customers')!.fqn).toBe('dbx_demos.crm.dim_customer');
     expect(c.sources.get('revenue_by_month')!.fqn).toBe('gold.finance.v_revenue_monthly');
     expect(c.sources.has('empty')).toBe(false);
   });
@@ -106,6 +119,15 @@ describe('loadConfig', () => {
     expect(text).not.toContain('dapi-secret');
     expect(text).not.toContain('sp-secret');
     expect(text).toContain('auth: pat');
+  });
+
+  it('describeConfig never prints the workspace host or Genie space id', () => {
+    const text = describeConfig(loadConfig({ DATABRICKS_HOST: 'adb-77.azuredatabricks.net', DATABRICKS_TOKEN: 'dapi-secret', GENIE_SPACE_ID: 'space123abc' }));
+    expect(text).not.toContain('adb-77');
+    expect(text).not.toContain('space123abc');
+    expect(text).not.toContain('dapi-secret');
+    expect(text).toContain('workspace: configured');
+    expect(text).toContain('warehouse: from Genie space');
   });
 
   it('normalizeHost', () => {

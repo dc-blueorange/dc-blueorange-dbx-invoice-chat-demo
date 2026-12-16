@@ -22,6 +22,8 @@ export interface ServerConfig {
   host?: string;
   auth?: Auth;
   warehouseId?: string;
+  /** Genie space whose SQL warehouse is used when warehouseId is not set (same setup as the invoice-chat app). */
+  genieSpaceId?: string;
   catalog: string;
   schema: string;
   sources: Map<string, SourceConfig>;
@@ -36,18 +38,19 @@ export interface ServerConfig {
 }
 
 export const DEFAULTS = {
-  catalog: 'main',
+  catalog: 'dbx_demos',
   schema: 'invoices',
   maxRows: 1000,
   queryTimeoutS: 30,
   port: 8000,
   /** logical source name → object name inside DBX_CATALOG.DBX_SCHEMA */
   sources: {
-    invoices: 'invoices',
-    invoice_lines: 'invoice_line_items',
+    invoices: 'v_invoice_detail',
+    invoice_lines: 'invoice_lines',
     customers: 'customers',
     payments: 'payments',
     ar_aging: 'v_ar_aging',
+    monthly_sales: 'v_monthly_sales',
   } as Record<string, string>,
 };
 
@@ -152,11 +155,13 @@ export function loadConfig(env: Env = process.env): ServerConfig {
       ? { kind: 'oauth', clientId, clientSecret }
       : undefined;
   const warehouseId = val('DATABRICKS_WAREHOUSE_ID');
+  const genieSpaceId = val('GENIE_SPACE_ID');
+  if (genieSpaceId && !/^[A-Za-z0-9]{1,64}$/.test(genieSpaceId)) throw new ConfigError('GENIE_SPACE_ID must be 1-64 letters or digits');
 
   const missing = [
     !host && 'DATABRICKS_HOST',
     !auth && 'DATABRICKS_TOKEN or DATABRICKS_CLIENT_ID/DATABRICKS_CLIENT_SECRET',
-    !warehouseId && 'DATABRICKS_WAREHOUSE_ID',
+    !warehouseId && !genieSpaceId && 'DATABRICKS_WAREHOUSE_ID or GENIE_SPACE_ID',
   ].filter((x): x is string => Boolean(x));
 
   const mockSetting = (val('DBX_MOCK') ?? 'auto').toLowerCase();
@@ -188,6 +193,7 @@ export function loadConfig(env: Env = process.env): ServerConfig {
     ...(host ? { host } : {}),
     ...(auth ? { auth } : {}),
     ...(warehouseId ? { warehouseId } : {}),
+    ...(genieSpaceId ? { genieSpaceId } : {}),
     catalog,
     schema,
     sources,
@@ -203,13 +209,13 @@ export function loadConfig(env: Env = process.env): ServerConfig {
   };
 }
 
-/** Safe-to-log summary (never includes secrets). */
+/** Safe-to-log summary: never includes secrets, the workspace host or the Genie space id. */
 export function describeConfig(c: ServerConfig): string {
   const lines = [
     `mode: ${c.mode}${c.mockReason ? ` (${c.mockReason})` : ''}`,
-    c.host ? `workspace: ${c.host}` : undefined,
+    c.host ? 'workspace: configured' : undefined,
     c.auth ? `auth: ${c.auth.kind}` : undefined,
-    c.warehouseId ? `warehouse: ${c.warehouseId}` : undefined,
+    c.warehouseId ? `warehouse: ${c.warehouseId}` : c.genieSpaceId ? 'warehouse: from Genie space' : undefined,
     `sources: ${[...c.sources.values()].map((s) => `${s.name}=${s.fqn}`).join(', ')}`,
     c.allowedHosts.length ? `allowed hosts: ${c.allowedHosts.join(', ')}` : undefined,
     `maxRows: ${c.maxRows}, timeout: ${c.queryTimeoutS}s, origins: ${c.allowedOrigins === '*' ? '*' : c.allowedOrigins.join(',') || 'same-origin'}`,

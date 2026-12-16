@@ -3,12 +3,20 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { ConfigError, describeConfig, loadConfig } from './config.js';
+import { EnvFileError, readEnvFile } from './envfile.js';
+import { createExecutor } from './executor.js';
 
+let envFileNote: string | undefined;
 let config;
 try {
+  // DBX_ENV_FILE: load an existing app's .env (e.g. invoice-chat/.env). Exported variables still win.
+  if (process.env.DBX_ENV_FILE) {
+    const r = await readEnvFile(process.env.DBX_ENV_FILE);
+    envFileNote = `env file: ${r.path} (${r.loaded} variables)`;
+  }
   config = loadConfig(process.env);
 } catch (err) {
-  if (err instanceof ConfigError) {
+  if (err instanceof ConfigError || err instanceof EnvFileError) {
     console.error(`[dbx-widgets] configuration error: ${err.message}`);
     process.exit(1);
   }
@@ -34,9 +42,16 @@ if (!dirs.some((d) => existsSync(join(d, 'dbx-widgets.js')))) {
   console.warn('[dbx-widgets] warning: dbx-widgets.js not found in static dirs; run `pnpm --filter @dbx-widgets/elements build` to serve the demo page.');
 }
 
-const app = createApp({ config, staticDirs: dirs });
+const executor = createExecutor(config);
+const app = createApp({ config, executor, staticDirs: dirs });
 const server = app.listen(config.port, () => {
-  console.info(`[dbx-widgets] proxy listening on http://localhost:${config.port}\n  ${describeConfig(config)}\n  static: ${dirs.join(', ') || '(none)'}`);
+  const extra = envFileNote ? `\n  ${envFileNote}` : '';
+  console.info(`[dbx-widgets] proxy listening on http://localhost:${config.port}\n  ${describeConfig(config)}${extra}\n  static: ${dirs.join(', ') || '(none)'}`);
+  // Warm up (e.g. resolve the warehouse from the Genie space) so problems show at startup, not on first query.
+  executor.prepare?.().then(
+    (status) => console.info(`[dbx-widgets] ${status}`),
+    (err: Error) => console.warn(`[dbx-widgets] warning: could not prepare Databricks access: ${err.message}`),
+  );
 });
 server.on('error', (err: NodeJS.ErrnoException) => {
   console.error(
