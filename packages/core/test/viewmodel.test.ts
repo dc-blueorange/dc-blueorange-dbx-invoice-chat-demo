@@ -147,8 +147,11 @@ describe('chart', () => {
     expect(() => validateQuerySpec(bar)).not.toThrow();
 
     const line = chartSpec({ source: 's', type: 'line', x: 'month', y: 'amt', agg: 'sum' });
-    expect(line.orderBy).toEqual([{ column: 'month', dir: 'asc' }]);
+    expect(line.orderBy).toEqual([{ column: 'month', dir: 'desc' }]); // latest N periods
     expect(line.limit).toBe(50);
+    expect(chartSpec({ source: 's', type: 'line', x: 'm', y: 'v', orderBy: [{ column: 'm', dir: 'asc' }] }).orderBy).toEqual([{ column: 'm', dir: 'asc' }]);
+    expect(chartSpec({ source: 's', type: 'bar', x: 'c', y: 'v', limit: 0 }).limit).toBe(1);
+    expect(chartSpec({ source: 's', type: 'bar', x: 'c', y: 'v', limit: 9999 }).limit).toBe(500);
 
     // orderBy on the y column is rewritten to the aggregate alias
     const sorted = chartSpec({ source: 's', type: 'bar', x: 'c', y: 'amt', agg: 'sum', orderBy: [{ column: 'amt', dir: 'asc' }] });
@@ -168,6 +171,14 @@ describe('chart', () => {
       { label: '(null)', value: 5 },
       { label: 'C', value: null },
     ]);
+  });
+
+  it('plots default-ordered line points oldest to newest', () => {
+    const cfg = { source: 's', type: 'line' as const, x: 'm', y: 'v' };
+    const pts = chartPoints(result([['m', 'STRING'], ['v', 'INT']], [['2026-03', 3], ['2026-02', 2], ['2026-01', 1]]), cfg);
+    expect(pts.map((p) => p.label)).toEqual(['2026-01', '2026-02', '2026-03']);
+    const asc = chartPoints(result([['m', 'STRING'], ['v', 'INT']], [['a', 1], ['b', 2]]), { ...cfg, orderBy: [{ column: 'm', dir: 'asc' }] });
+    expect(asc.map((p) => p.label)).toEqual(['a', 'b']);
   });
 
   it('lays out bars from the zero line, including negatives', () => {
@@ -202,6 +213,12 @@ describe('chart', () => {
 });
 
 describe('invoices', () => {
+  it('applies a documented column map (logical key -> column name)', () => {
+    const t = invoiceListTable({ columns: JSON.parse('{"number":"inv_no","balance":"open_amount"}') });
+    expect(t.columns).toEqual(expect.arrayContaining(['inv_no', 'open_amount']));
+    expect(t.columns).not.toContain('invoice_number');
+  });
+
   it('labels invoice and line columns by their mapped names', () => {
     expect(invoiceLabels(DEFAULT_INVOICE_COLUMNS)).toMatchObject({ invoice_number: 'Invoice #', balance_due: 'Balance', status: 'Status' });
     expect(invoiceLabels({ ...DEFAULT_INVOICE_COLUMNS, balance: 'open_amount' })).toMatchObject({ open_amount: 'Balance' });

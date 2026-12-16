@@ -188,14 +188,25 @@ export interface ChartConfig {
 
 export const CHART_ALIAS = 'dbx_value';
 export const DEFAULT_CHART_LIMIT = 50;
+export const MAX_CHART_LIMIT = 500;
+
+/**
+ * Line charts with no explicit orderBy fetch the *latest* N x values (x desc)
+ * and chartPoints reverses them, so a limit keeps the most recent periods.
+ */
+function latestFirst(cfg: ChartConfig): boolean {
+  return cfg.type === 'line' && !cfg.orderBy?.length;
+}
 
 export function chartSpec(cfg: ChartConfig): QuerySpec {
-  const limit = cfg.limit ?? DEFAULT_CHART_LIMIT;
+  const raw = cfg.limit ?? DEFAULT_CHART_LIMIT;
+  const limit = Number.isFinite(raw) ? Math.min(MAX_CHART_LIMIT, Math.max(1, Math.trunc(raw))) : DEFAULT_CHART_LIMIT;
   const filters = cfg.filters?.length ? { filters: cfg.filters } : {};
   if (cfg.agg) {
     if (cfg.agg !== 'count' && !cfg.y) throw new QueryValidationError(`chart: agg '${cfg.agg}' requires y`);
     // Let callers sort by the y column name; it is the aggregate alias in the generated query.
-    const orderBy = (cfg.orderBy ?? (cfg.type === 'line' ? [{ column: cfg.x, dir: 'asc' as const }] : [{ column: CHART_ALIAS, dir: 'desc' as const }])).map(
+    const defaultOrder = latestFirst(cfg) ? [{ column: cfg.x, dir: 'desc' as const }] : [{ column: CHART_ALIAS, dir: 'desc' as const }];
+    const orderBy = (cfg.orderBy?.length ? cfg.orderBy : defaultOrder).map(
       (o) => (o.column === cfg.y && o.column !== cfg.x ? { ...o, column: CHART_ALIAS } : o),
     );
     return {
@@ -209,7 +220,7 @@ export function chartSpec(cfg: ChartConfig): QuerySpec {
     };
   }
   if (!cfg.y) throw new QueryValidationError('chart: y is required when agg is not set');
-  const orderBy = cfg.orderBy ?? (cfg.type === 'line' ? [{ column: cfg.x, dir: 'asc' as const }] : undefined);
+  const orderBy = cfg.orderBy?.length ? cfg.orderBy : latestFirst(cfg) ? [{ column: cfg.x, dir: 'desc' as const }] : undefined;
   return { source: cfg.source, select: [cfg.x, cfg.y], ...filters, ...(orderBy ? { orderBy } : {}), limit };
 }
 
@@ -222,7 +233,8 @@ export function chartPoints(result: QueryResult, cfg: ChartConfig): ChartPoint[]
   const xi = result.columns.findIndex((c) => c.name === cfg.x);
   const yName = cfg.agg ? CHART_ALIAS : cfg.y;
   const yi = result.columns.findIndex((c) => c.name === yName);
-  return result.rows.map((row) => {
+  const rows = latestFirst(cfg) ? [...result.rows].reverse() : result.rows;
+  return rows.map((row) => {
     const raw = yi < 0 ? null : row[yi];
     const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
     const label = xi < 0 ? '' : row[xi];

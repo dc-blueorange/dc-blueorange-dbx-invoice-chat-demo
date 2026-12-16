@@ -67,7 +67,7 @@ function Receivables() {
     <DbxProvider endpoint="/api/dbx">
       <DbxKpi source="invoices" agg="sum" column="balance_due" label="Open receivables" format="currency" />
       <DbxChart source="invoices" type="line" x="invoice_month" y="total_amount" agg="sum" format="currency" />
-      <DbxInvoiceList selectedId={id} onSelect={(invoiceId) => setId(String(invoiceId))} />
+      <DbxInvoiceList selectedId={id} onSelect={(invoiceId) => setId(invoiceId == null ? null : String(invoiceId))} />
       <DbxInvoiceDetail invoiceId={id} />
     </DbxProvider>
   );

@@ -261,9 +261,9 @@ describe('<dbx-chart>', () => {
   });
 
   it('renders a line with a crosshair and breaks on nulls', async () => {
-    const f = installFetch(() => result([['month', 'STRING'], ['amt', 'DOUBLE']], [['2026-01', 1], ['2026-02', null], ['2026-03', 3]]));
+    const f = installFetch(() => result([['month', 'STRING'], ['amt', 'DOUBLE']], [['2026-03', 3], ['2026-02', null], ['2026-01', 1]]));
     const el = await mount('dbx-chart', { source: 's', type: 'line', x: 'month', y: 'amt' });
-    expect(f.specs[0]).toEqual({ source: 's', select: ['month', 'amt'], orderBy: [{ column: 'month', dir: 'asc' }], limit: 50 });
+    expect(f.specs[0]).toEqual({ source: 's', select: ['month', 'amt'], orderBy: [{ column: 'month', dir: 'desc' }], limit: 50 });
     expect(shadow(el).querySelectorAll('circle.dot')).toHaveLength(2);
     expect(shadow(el).querySelector('path.line')!.getAttribute('d')!.match(/M/g)).toHaveLength(2);
     shadow(el).querySelector('rect.hit[data-index="2"]')!.dispatchEvent(new Event('pointerenter'));

@@ -25,6 +25,7 @@ export function App() {
 
       <section className="two">
         <DbxChart heading="Past-due balance by customer (top 10)" source="invoices" type="bar" x="customer_name" y="balance_due" agg="sum" filters={PAST_DUE} limit={10} format="currency" />
+        {/* invoice_month (YYYY-MM) exists in the sample data; use a month/date column from your own table. */}
         <DbxChart heading="Invoiced per month" source="invoices" type="line" x="invoice_month" y="total_amount" agg="sum" limit={36} format="currency" />
       </section>
 

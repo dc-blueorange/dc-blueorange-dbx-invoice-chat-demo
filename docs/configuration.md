@@ -65,7 +65,7 @@ All routes sit under `/api/dbx`.
 
 | Route | Purpose |
 |---|---|
-| `GET /health` | `{ ok, mode: "live" \| "mock", sources }` |
+| `GET /health` | `{ ok, mode: "databricks" \| "mock", sources }` |
 | `GET /sources` | `[{ name }]` for each logical source, plus `fqn` when `DBX_EXPOSE_FQN=true`. |
 | `POST /query` | Body is a `QuerySpec` (below). Returns `{ columns, rows, truncated }`. |
 
@@ -95,7 +95,7 @@ Every element accepts `endpoint`, `heading`, `theme` (`light`, `dark` or `auto`)
 |---|---|
 | `<dbx-table>` | `source`, `columns`, `filters`, `order-by` (`"col desc, other"`), `page-size`, `formats` (`"amount:currency,day:date"`) |
 | `<dbx-kpi>` | `source`, `agg` (default `count`), `column`, `filters`, `label`, `format` |
-| `<dbx-chart>` | `source`, `type` (`bar` or `line`), `x`, `y`, `agg`, `filters`, `order-by`, `limit`, `format`, `height` |
+| `<dbx-chart>` | `source`, `type` (`bar` or `line`), `x`, `y`, `agg`, `filters`, `order-by`, `limit` (1–500, default 50), `format`, `height`. Bars sort by value, largest first. Line charts without `order-by` show the latest `limit` x values, oldest on the left. |
 | `<dbx-invoice-list>` | `source`, `status`, `customer`, `filters`, `page-size`, `column-map` (JSON), `selected` |
 | `<dbx-invoice-detail>` | `invoice-id`, `source`, `lines-source`, `column-map`, `line-column-map`, `for` (the id of a `dbx-invoice-list` to follow) |
 
@@ -105,17 +105,34 @@ Every element accepts `endpoint`, `heading`, `theme` (`light`, `dark` or `auto`)
 
 **Theming:** set CSS custom properties on the element or on an ancestor: `--dbx-accent`, `--dbx-series-1`, `--dbx-surface`, `--dbx-subtle`, `--dbx-text`, `--dbx-muted`, `--dbx-border`, `--dbx-grid`, `--dbx-radius`, `--dbx-font`, `--dbx-good`, `--dbx-warning`, `--dbx-critical` and `--dbx-table-max-height`.
 
-The React components take the same options as camelCase props, for example `pageSize`, `orderBy` and `linesSource`. `filters` is an array rather than a JSON string. Wrap them in `<DbxProvider endpoint="/api/dbx">`.
+The React components take the same options as props. Wrap them in `<DbxProvider endpoint="/api/dbx">`. Differences from the element attributes:
+
+- Hyphenated names become camelCase: `pageSize`, `orderBy`, `linesSource`.
+- `filters` is an array, `formats` is an object (`{ amount: 'currency' }`), and `orderBy` takes a string or an `OrderBy[]`.
+- `column-map` becomes `columns` and `line-column-map` becomes `lineColumns`, both objects.
+- On `DbxInvoiceList`, `selected` becomes `selectedId` plus an `onSelect(invoiceId, invoice)` callback. On `DbxInvoiceDetail`, `invoice-id` becomes `invoiceId` (there is no `for`; pass the selected id down).
 
 ### Invoice column mapping
 
-The invoice views expect these column names. If your tables use different ones, remap them with `column-map` (React: `columns`):
+The invoice views read these columns by default. If your table uses other names, pass a JSON object of **logical key → your column name** in `column-map` (React: `columns`) and `line-column-map` (React: `lineColumns`). Keys you leave out keep their defaults.
 
-- **Header (`invoices`):** `invoice_id`, `invoice_number`, `customer_name`, `invoice_date`, `due_date`, `total_amount`, `balance_due`, `status`.
-- **Lines (`invoice_lines`):** `invoice_id`, `line_number`, `description`, `quantity`, `unit_price`, `line_amount`.
+| `column-map` key | Default column | | `line-column-map` key | Default column |
+|---|---|---|---|---|
+| `id` | `invoice_id` | | `invoiceId` | `invoice_id` |
+| `number` | `invoice_number` | | `line` | `line_number` |
+| `customer` | `customer_name` | | `description` | `description` |
+| `date` | `invoice_date` | | `quantity` | `quantity` |
+| `due` | `due_date` | | `unitPrice` | `unit_price` |
+| `amount` | `total_amount` | | `amount` | `line_amount` |
+| `balance` | `balance_due` | | | |
+| `status` | `status` | | | |
 
 ```html
-<dbx-invoice-list column-map='{"invoice_number":"inv_no","balance_due":"open_amount"}'></dbx-invoice-list>
+<dbx-invoice-list id="inv" column-map='{"number":"inv_no","balance":"open_amount"}'></dbx-invoice-list>
+<dbx-invoice-detail for="inv" column-map='{"number":"inv_no","balance":"open_amount"}'
+  line-column-map='{"amount":"extended_price"}'></dbx-invoice-detail>
 ```
 
 Status badges are coloured for `PAID`, `OPEN`, `PAST_DUE` (or `OVERDUE`) and `PARTIAL`, case-insensitively. Other values show a neutral badge.
+
+The sample data also has an `invoice_month` column (`YYYY-MM`), which the example dashboards chart. A real table doesn't need it. Chart any date or month column you have, or add one in a view.

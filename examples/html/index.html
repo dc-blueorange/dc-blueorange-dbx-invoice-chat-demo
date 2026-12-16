@@ -50,6 +50,7 @@
       <dbx-chart heading="Past-due balance by customer (top 10)" source="invoices" type="bar"
         x="customer_name" y="balance_due" agg="sum" limit="10" format="currency"
         filters='[{"column":"status","op":"=","value":"PAST_DUE"}]'></dbx-chart>
+      <!-- invoice_month (YYYY-MM) exists in the sample data; point x at a month/date column of your own table. -->
       <dbx-chart heading="Invoiced amount by month" source="invoices" type="line"
         x="invoice_month" y="total_amount" agg="sum" limit="36" format="currency"></dbx-chart>
     </section>
