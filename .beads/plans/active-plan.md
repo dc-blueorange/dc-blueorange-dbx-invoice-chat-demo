@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: complete
 approved: 2026-12-16
 gate-iterations: 2
 user-approved: true
