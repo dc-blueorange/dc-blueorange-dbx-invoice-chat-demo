@@ -1,0 +1,435 @@
+/**
+ * Renderer-agnostic view models shared by the Web Components and React packages:
+ * attribute parsing, QuerySpec builders, and result → view transforms.
+ */
+import { isTemporalType } from './coerce.js';
+import { QueryValidationError } from './errors.js';
+import { formatCompact, isFormat, type ValueFormat } from './format.js';
+import { bandScale, linearScale, niceTicks } from './scale.js';
+import { AGG_FNS, type AggFn, type ColumnInfo, type Filter, type OrderBy, type QueryResult, type QuerySpec, type Scalar } from './types.js';
+import { validateQuerySpec } from './validate.js';
+
+// ---------------------------------------------------------------- attribute parsing
+
+/** "a, b ,c" → ["a","b","c"]; empty/absent → undefined. */
+export function parseList(attr: string | null | undefined): string[] | undefined {
+  if (!attr) return undefined;
+  const items = attr.split(',').map((s) => s.trim()).filter(Boolean);
+  return items.length ? items : undefined;
+}
+
+/** JSON array of filters, e.g. '[{"column":"status","op":"=","value":"OPEN"}]'. */
+export function parseFilters(attr: string | null | undefined): Filter[] | undefined {
+  if (!attr || !attr.trim()) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(attr);
+  } catch {
+    throw new QueryValidationError('filters attribute is not valid JSON');
+  }
+  if (!Array.isArray(parsed)) throw new QueryValidationError('filters attribute must be a JSON array');
+  // Validate shape early using the same rules as the server.
+  return validateQuerySpec({ source: 'x', filters: parsed }).filters;
+}
+
+/** "due_date desc, customer_name" → [{column:"due_date",dir:"desc"},{column:"customer_name",dir:"asc"}]. */
+export function parseOrderBy(attr: string | null | undefined): OrderBy[] | undefined {
+  const parts = parseList(attr);
+  if (!parts) return undefined;
+  return parts.map((part) => {
+    const [column = '', dirRaw] = part.split(/\s+/);
+    const dir = (dirRaw ?? 'asc').toLowerCase();
+    if (dir !== 'asc' && dir !== 'desc') throw new QueryValidationError(`order-by: invalid direction '${dirRaw}'`);
+    return { column, dir };
+  });
+}
+
+/** "amount:currency, due_date:date" → { amount: "currency", due_date: "date" }. */
+export function parseFormats(attr: string | null | undefined): Record<string, ValueFormat> | undefined {
+  const parts = parseList(attr);
+  if (!parts) return undefined;
+  const out: Record<string, ValueFormat> = {};
+  for (const part of parts) {
+    const [col, fmt] = part.split(':').map((s) => s.trim());
+    if (!col || !isFormat(fmt)) throw new QueryValidationError(`formats: invalid entry '${part}'`);
+    out[col] = fmt;
+  }
+  return out;
+}
+
+export function parseIntAttr(attr: string | null | undefined, fallback: number, min: number, max: number): number {
+  if (attr === null || attr === undefined || attr.trim() === '') return fallback;
+  const n = Number(attr);
+  if (!Number.isInteger(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+export function parseAgg(attr: string | null | undefined): AggFn | undefined {
+  if (!attr) return undefined;
+  const v = attr.trim().toLowerCase();
+  if (!(AGG_FNS as readonly string[]).includes(v)) throw new QueryValidationError(`agg must be one of ${AGG_FNS.join(', ')}`);
+  return v as AggFn;
+}
+
+// ---------------------------------------------------------------- generic helpers
+
+export function rowsToObjects(result: Pick<QueryResult, 'columns' | 'rows'>): Record<string, Scalar>[] {
+  return result.rows.map((row) => Object.fromEntries(result.columns.map((c, i) => [c.name, row[i] ?? null])));
+}
+
+/** Pick a display format for a column: explicit override → DATE/TIMESTAMP → auto. */
+export function columnFormat(column: ColumnInfo, overrides?: Record<string, ValueFormat>): ValueFormat {
+  return overrides?.[column.name] ?? (isTemporalType(column.type) ? 'date' : 'auto');
+}
+
+// ---------------------------------------------------------------- table
+
+export interface TableConfig {
+  source: string;
+  columns?: string[];
+  filters?: Filter[];
+  /** Default sort when the user has not clicked a header. */
+  orderBy?: OrderBy[];
+  pageSize?: number;
+}
+
+export interface TableState {
+  sort: OrderBy | null;
+  page: number;
+}
+
+export const DEFAULT_PAGE_SIZE = 25;
+export const INITIAL_TABLE_STATE: TableState = { sort: null, page: 0 };
+
+/** Fetches one extra row to know whether a next page exists. */
+export function tableSpec(cfg: TableConfig, state: TableState): QuerySpec {
+  const pageSize = cfg.pageSize ?? DEFAULT_PAGE_SIZE;
+  const spec: QuerySpec = { source: cfg.source, limit: pageSize + 1, offset: state.page * pageSize };
+  if (cfg.columns?.length) spec.select = cfg.columns;
+  if (cfg.filters?.length) spec.filters = cfg.filters;
+  const orderBy = state.sort ? [state.sort] : cfg.orderBy;
+  if (orderBy?.length) spec.orderBy = orderBy;
+  return spec;
+}
+
+export interface TableView {
+  columns: ColumnInfo[];
+  rows: Scalar[][];
+  page: number;
+  hasPrev: boolean;
+  hasMore: boolean;
+  empty: boolean;
+  truncated: boolean;
+}
+
+export function tableView(result: QueryResult, cfg: TableConfig, state: TableState): TableView {
+  const pageSize = cfg.pageSize ?? DEFAULT_PAGE_SIZE;
+  return {
+    columns: result.columns,
+    rows: result.rows.slice(0, pageSize),
+    page: state.page,
+    hasPrev: state.page > 0,
+    hasMore: result.rows.length > pageSize,
+    empty: result.rows.length === 0,
+    truncated: result.truncated,
+  };
+}
+
+/** Header click cycle: unsorted → asc → desc → unsorted. */
+export function nextSort(current: OrderBy | null, column: string): OrderBy | null {
+  if (!current || current.column !== column) return { column, dir: 'asc' };
+  if (current.dir !== 'desc') return { column, dir: 'desc' };
+  return null;
+}
+
+// ---------------------------------------------------------------- KPI
+
+export interface KpiConfig {
+  source: string;
+  agg: AggFn;
+  column?: string;
+  filters?: Filter[];
+}
+
+export const KPI_ALIAS = 'dbx_value';
+
+export function kpiSpec(cfg: KpiConfig): QuerySpec {
+  const spec: QuerySpec = {
+    source: cfg.source,
+    aggregates: [{ fn: cfg.agg, ...(cfg.column ? { column: cfg.column } : {}), as: KPI_ALIAS }],
+  };
+  if (cfg.filters?.length) spec.filters = cfg.filters;
+  return spec;
+}
+
+/** The aggregate value, or null when there are no rows or the aggregate is NULL (e.g. SUM over zero rows). */
+export function kpiValue(result: QueryResult): number | null {
+  const idx = result.columns.findIndex((c) => c.name === KPI_ALIAS);
+  const v = result.rows[0]?.[idx < 0 ? 0 : idx];
+  if (typeof v === 'number') return v;
+  if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v);
+  return null;
+}
+
+// ---------------------------------------------------------------- chart
+
+export type ChartType = 'bar' | 'line';
+
+export interface ChartConfig {
+  source: string;
+  type: ChartType;
+  x: string;
+  y?: string;
+  agg?: AggFn;
+  filters?: Filter[];
+  orderBy?: OrderBy[];
+  limit?: number;
+}
+
+export const CHART_ALIAS = 'dbx_value';
+export const DEFAULT_CHART_LIMIT = 50;
+
+export function chartSpec(cfg: ChartConfig): QuerySpec {
+  const limit = cfg.limit ?? DEFAULT_CHART_LIMIT;
+  const filters = cfg.filters?.length ? { filters: cfg.filters } : {};
+  if (cfg.agg) {
+    if (cfg.agg !== 'count' && !cfg.y) throw new QueryValidationError(`chart: agg '${cfg.agg}' requires y`);
+    // Let callers sort by the y column name; it is the aggregate alias in the generated query.
+    const orderBy = (cfg.orderBy ?? (cfg.type === 'line' ? [{ column: cfg.x, dir: 'asc' as const }] : [{ column: CHART_ALIAS, dir: 'desc' as const }])).map(
+      (o) => (o.column === cfg.y && o.column !== cfg.x ? { ...o, column: CHART_ALIAS } : o),
+    );
+    return {
+      source: cfg.source,
+      select: [cfg.x],
+      groupBy: [cfg.x],
+      aggregates: [{ fn: cfg.agg, ...(cfg.y ? { column: cfg.y } : {}), as: CHART_ALIAS }],
+      ...filters,
+      orderBy,
+      limit,
+    };
+  }
+  if (!cfg.y) throw new QueryValidationError('chart: y is required when agg is not set');
+  const orderBy = cfg.orderBy ?? (cfg.type === 'line' ? [{ column: cfg.x, dir: 'asc' as const }] : undefined);
+  return { source: cfg.source, select: [cfg.x, cfg.y], ...filters, ...(orderBy ? { orderBy } : {}), limit };
+}
+
+export interface ChartPoint {
+  label: string;
+  value: number | null;
+}
+
+export function chartPoints(result: QueryResult, cfg: ChartConfig): ChartPoint[] {
+  const xi = result.columns.findIndex((c) => c.name === cfg.x);
+  const yName = cfg.agg ? CHART_ALIAS : cfg.y;
+  const yi = result.columns.findIndex((c) => c.name === yName);
+  return result.rows.map((row) => {
+    const raw = yi < 0 ? null : row[yi];
+    const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
+    const label = xi < 0 ? '' : row[xi];
+    return { label: label === null || label === undefined ? '(null)' : String(label), value: Number.isFinite(n) ? n : null };
+  });
+}
+
+export interface ChartGeometryOptions {
+  type: ChartType;
+  width: number;
+  height: number;
+  margin?: { top: number; right: number; bottom: number; left: number };
+  /** Format y-axis ticks as currency. */
+  currency?: string | false;
+  locale?: string;
+}
+
+export interface ChartGeometry {
+  width: number;
+  height: number;
+  plot: { left: number; top: number; right: number; bottom: number };
+  zeroY: number;
+  yTicks: { y: number; label: string }[];
+  xLabels: { x: number; label: string; full: string }[];
+  bars: { x: number; y: number; width: number; height: number; point: ChartPoint }[];
+  linePath: string;
+  dots: { x: number; y: number; point: ChartPoint }[];
+}
+
+const DEFAULT_MARGIN = { top: 12, right: 12, bottom: 36, left: 56 };
+
+function truncateLabel(s: string, max = 14): string {
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+/** Pure layout math for a bar/line chart; renderers just draw the returned shapes. */
+export function chartGeometry(points: ChartPoint[], opts: ChartGeometryOptions): ChartGeometry {
+  const m = opts.margin ?? DEFAULT_MARGIN;
+  const plot = { left: m.left, top: m.top, right: opts.width - m.right, bottom: opts.height - m.bottom };
+  const values = points.map((p) => p.value).filter((v): v is number => v !== null);
+  const ticks = niceTicks(Math.min(0, ...values), Math.max(0, ...values), 5);
+  const y = linearScale([ticks[0] ?? 0, ticks[ticks.length - 1] ?? 1], [plot.bottom, plot.top]);
+  const zeroY = y(0);
+  const tickFmt = (v: number) =>
+    formatCompact(v, { locale: opts.locale, ...(opts.currency ? { asCurrency: true, currency: opts.currency } : {}) });
+  const yTicks = ticks.map((t) => ({ y: y(t), label: tickFmt(t) }));
+
+  const band = bandScale(points.length, [plot.left, plot.right], opts.type === 'bar' ? 0.25 : 0);
+  const centerX = (i: number) => band(i) + band.bandwidth / 2;
+
+  const maxLabels = Math.max(1, Math.floor((plot.right - plot.left) / 64));
+  const every = Math.max(1, Math.ceil(points.length / maxLabels));
+  const xLabels = points
+    .map((p, i) => ({ x: centerX(i), label: truncateLabel(p.label), full: p.label, i }))
+    .filter(({ i }) => i % every === 0)
+    .map(({ x, label, full }) => ({ x, label, full }));
+
+  const bars =
+    opts.type === 'bar'
+      ? points.map((point, i) => {
+          const vy = point.value === null ? zeroY : y(point.value);
+          return { x: band(i), y: Math.min(vy, zeroY), width: band.bandwidth, height: Math.abs(zeroY - vy), point };
+        })
+      : [];
+
+  const dots: ChartGeometry['dots'] = [];
+  let linePath = '';
+  if (opts.type === 'line') {
+    let penDown = false;
+    points.forEach((point, i) => {
+      if (point.value === null) {
+        penDown = false;
+        return;
+      }
+      const px = centerX(i);
+      const py = y(point.value);
+      linePath += `${penDown ? 'L' : 'M'}${px.toFixed(2)},${py.toFixed(2)}`;
+      penDown = true;
+      dots.push({ x: px, y: py, point });
+    });
+  }
+
+  return { width: opts.width, height: opts.height, plot, zeroY, yTicks, xLabels, bars, linePath, dots };
+}
+
+// ---------------------------------------------------------------- invoices
+
+export interface InvoiceColumns {
+  id: string;
+  number: string;
+  customer: string;
+  date: string;
+  due: string;
+  amount: string;
+  balance: string;
+  status: string;
+}
+
+export interface InvoiceLineColumns {
+  invoiceId: string;
+  line: string;
+  description: string;
+  quantity: string;
+  unitPrice: string;
+  amount: string;
+}
+
+export const DEFAULT_INVOICE_COLUMNS: InvoiceColumns = {
+  id: 'invoice_id',
+  number: 'invoice_number',
+  customer: 'customer_name',
+  date: 'invoice_date',
+  due: 'due_date',
+  amount: 'total_amount',
+  balance: 'balance_due',
+  status: 'status',
+};
+
+export const DEFAULT_LINE_COLUMNS: InvoiceLineColumns = {
+  invoiceId: 'invoice_id',
+  line: 'line_number',
+  description: 'description',
+  quantity: 'quantity',
+  unitPrice: 'unit_price',
+  amount: 'line_amount',
+};
+
+export interface InvoiceListConfig {
+  source?: string;
+  columns?: Partial<InvoiceColumns>;
+  status?: string;
+  customer?: string;
+  filters?: Filter[];
+  pageSize?: number;
+}
+
+export function invoiceColumns(overrides?: Partial<InvoiceColumns>): InvoiceColumns {
+  return { ...DEFAULT_INVOICE_COLUMNS, ...stripUndefined(overrides) };
+}
+
+export function invoiceLineColumns(overrides?: Partial<InvoiceLineColumns>): InvoiceLineColumns {
+  return { ...DEFAULT_LINE_COLUMNS, ...stripUndefined(overrides) };
+}
+
+function stripUndefined<T extends object>(o: T | undefined): Partial<T> {
+  return Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => v !== undefined && v !== null && v !== '')) as Partial<T>;
+}
+
+/** Table config for the invoice list preset. The id column is always selected so rows can be selected. */
+export function invoiceListTable(cfg: InvoiceListConfig = {}): TableConfig {
+  const c = invoiceColumns(cfg.columns);
+  const filters: Filter[] = [...(cfg.filters ?? [])];
+  if (cfg.status) filters.push({ column: c.status, op: '=', value: cfg.status });
+  if (cfg.customer) filters.push({ column: c.customer, op: '=', value: cfg.customer });
+  const columns = [...new Set([c.id, c.number, c.customer, c.date, c.due, c.amount, c.balance, c.status])];
+  return {
+    source: cfg.source ?? 'invoices',
+    columns,
+    ...(filters.length ? { filters } : {}),
+    orderBy: [{ column: c.date, dir: 'desc' }],
+    pageSize: cfg.pageSize ?? DEFAULT_PAGE_SIZE,
+  };
+}
+
+/** Display formats for the invoice list/detail. */
+export function invoiceFormats(c: InvoiceColumns, l?: InvoiceLineColumns): Record<string, ValueFormat> {
+  const f: Record<string, ValueFormat> = { [c.date]: 'date', [c.due]: 'date', [c.amount]: 'currency', [c.balance]: 'currency' };
+  if (l) Object.assign(f, { [l.unitPrice]: 'currency', [l.amount]: 'currency', [l.quantity]: 'number' });
+  return f;
+}
+
+export interface InvoiceDetailConfig {
+  source?: string;
+  linesSource?: string;
+  columns?: Partial<InvoiceColumns>;
+  lineColumns?: Partial<InvoiceLineColumns>;
+}
+
+/** Header + line-item queries for one invoice; null when no id is given. */
+export function invoiceDetailSpecs(id: string | null | undefined, cfg: InvoiceDetailConfig = {}): { header: QuerySpec; lines: QuerySpec } | null {
+  if (id === null || id === undefined || String(id).trim() === '') return null;
+  const c = invoiceColumns(cfg.columns);
+  const l = invoiceLineColumns(cfg.lineColumns);
+  const value = String(id).trim();
+  return {
+    header: { source: cfg.source ?? 'invoices', filters: [{ column: c.id, op: '=', value }], limit: 1 },
+    lines: {
+      source: cfg.linesSource ?? 'invoice_lines',
+      select: [l.line, l.description, l.quantity, l.unitPrice, l.amount],
+      filters: [{ column: l.invoiceId, op: '=', value }],
+      orderBy: [{ column: l.line, dir: 'asc' }],
+      limit: 500,
+    },
+  };
+}
+
+export type InvoiceDetailView =
+  | { found: false }
+  | { found: true; invoice: Record<string, Scalar>; lines: QueryResult };
+
+export function invoiceDetailView(header: QueryResult, lines: QueryResult): InvoiceDetailView {
+  const [invoice] = rowsToObjects(header);
+  if (!invoice) return { found: false };
+  return { found: true, invoice, lines };
+}
+
+/** CSS-safe status token, e.g. "Past Due" → "past-due". */
+export function statusToken(status: Scalar): string {
+  return String(status ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}

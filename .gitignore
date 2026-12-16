@@ -2,3 +2,13 @@
 # Dolt database files (added by bd init)
 .dolt/
 *.db
+
+# dbx-widgets
+node_modules/
+dist/
+dist-app/
+coverage/
+.env
+.env.local
+*.tsbuildinfo
+.playwright-mcp/

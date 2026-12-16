@@ -1,0 +1,19 @@
+{
+  "name": "@dbx-widgets/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Isomorphic core for dbx-widgets: query spec + validation, proxy client, formatting, chart math, view models, sample data.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2"
+  }
+}

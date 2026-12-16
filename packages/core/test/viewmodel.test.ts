@@ -1,0 +1,257 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CHART_ALIAS,
+  KPI_ALIAS,
+  QueryValidationError,
+  chartGeometry,
+  chartPoints,
+  chartSpec,
+  columnFormat,
+  invoiceDetailSpecs,
+  invoiceDetailView,
+  invoiceListTable,
+  kpiSpec,
+  kpiValue,
+  nextSort,
+  parseAgg,
+  parseFilters,
+  parseFormats,
+  parseIntAttr,
+  parseList,
+  parseOrderBy,
+  rowsToObjects,
+  sampleTables,
+  statusToken,
+  tableSpec,
+  tableView,
+  validateQuerySpec,
+  type QueryResult,
+} from '../src/index.js';
+
+const result = (columns: [string, string][], rows: QueryResult['rows'], truncated = false): QueryResult => ({
+  columns: columns.map(([name, type]) => ({ name, type })),
+  rows,
+  truncated,
+});
+
+describe('attribute parsing', () => {
+  it('parseList', () => {
+    expect(parseList(' a, b ,,c ')).toEqual(['a', 'b', 'c']);
+    expect(parseList('')).toBeUndefined();
+    expect(parseList(null)).toBeUndefined();
+  });
+
+  it('parseFilters validates JSON and shape', () => {
+    expect(parseFilters('[{"column":"status","op":"=","value":"OPEN"}]')).toEqual([{ column: 'status', op: '=', value: 'OPEN' }]);
+    expect(parseFilters('  ')).toBeUndefined();
+    expect(() => parseFilters('{oops')).toThrow(/not valid JSON/);
+    expect(() => parseFilters('{"column":"a"}')).toThrow(/JSON array/);
+    expect(() => parseFilters('[{"column":"a b","op":"=","value":1}]')).toThrow(QueryValidationError);
+  });
+
+  it('parseOrderBy', () => {
+    expect(parseOrderBy('due_date desc, customer_name')).toEqual([
+      { column: 'due_date', dir: 'desc' },
+      { column: 'customer_name', dir: 'asc' },
+    ]);
+    expect(parseOrderBy('a DESC')).toEqual([{ column: 'a', dir: 'desc' }]);
+    expect(() => parseOrderBy('a sideways')).toThrow(/invalid direction/);
+    expect(parseOrderBy(undefined)).toBeUndefined();
+  });
+
+  it('parseFormats / parseIntAttr / parseAgg', () => {
+    expect(parseFormats('amount:currency, d:date')).toEqual({ amount: 'currency', d: 'date' });
+    expect(() => parseFormats('amount:money')).toThrow(/invalid entry/);
+    expect(parseIntAttr('10', 25, 1, 500)).toBe(10);
+    expect(parseIntAttr('9999', 25, 1, 500)).toBe(500);
+    expect(parseIntAttr('abc', 25, 1, 500)).toBe(25);
+    expect(parseIntAttr(null, 25, 1, 500)).toBe(25);
+    expect(parseAgg('SUM')).toBe('sum');
+    expect(parseAgg(undefined)).toBeUndefined();
+    expect(() => parseAgg('median')).toThrow(/agg must be/);
+  });
+});
+
+describe('table', () => {
+  const cfg = { source: 'invoices', columns: ['a', 'b'], pageSize: 2, orderBy: [{ column: 'a', dir: 'desc' as const }] };
+
+  it('builds paged specs with one look-ahead row', () => {
+    expect(tableSpec(cfg, { sort: null, page: 0 })).toEqual({ source: 'invoices', select: ['a', 'b'], limit: 3, offset: 0, orderBy: [{ column: 'a', dir: 'desc' }] });
+    expect(tableSpec(cfg, { sort: { column: 'b', dir: 'asc' }, page: 2 })).toMatchObject({ offset: 4, orderBy: [{ column: 'b', dir: 'asc' }] });
+    expect(tableSpec({ source: 's' }, { sort: null, page: 0 })).toEqual({ source: 's', limit: 26, offset: 0 });
+    // Specs produced by builders are always valid on the server.
+    expect(() => validateQuerySpec(tableSpec(cfg, { sort: null, page: 1 }))).not.toThrow();
+  });
+
+  it('derives paging, empty and truncated flags', () => {
+    const r = result([['a', 'INT']], [[1], [2], [3]], true);
+    const v = tableView(r, cfg, { sort: null, page: 1 });
+    expect(v.rows).toEqual([[1], [2]]);
+    expect(v).toMatchObject({ hasMore: true, hasPrev: true, empty: false, truncated: true, page: 1 });
+    expect(tableView(result([['a', 'INT']], []), cfg, { sort: null, page: 0 })).toMatchObject({ empty: true, hasMore: false, hasPrev: false });
+  });
+
+  it('cycles sort state', () => {
+    expect(nextSort(null, 'a')).toEqual({ column: 'a', dir: 'asc' });
+    expect(nextSort({ column: 'a', dir: 'asc' }, 'a')).toEqual({ column: 'a', dir: 'desc' });
+    expect(nextSort({ column: 'a', dir: 'desc' }, 'a')).toBeNull();
+    expect(nextSort({ column: 'a', dir: 'desc' }, 'b')).toEqual({ column: 'b', dir: 'asc' });
+  });
+
+  it('columnFormat prefers overrides then temporal types', () => {
+    expect(columnFormat({ name: 'x', type: 'DATE' })).toBe('date');
+    expect(columnFormat({ name: 'x', type: 'DATE' }, { x: 'text' })).toBe('text');
+    expect(columnFormat({ name: 'x', type: 'INT' })).toBe('auto');
+  });
+
+  it('rowsToObjects', () => {
+    expect(rowsToObjects(result([['a', 'INT'], ['b', 'STRING']], [[1, 'x']]))).toEqual([{ a: 1, b: 'x' }]);
+  });
+});
+
+describe('kpi', () => {
+  it('builds an aggregate spec', () => {
+    const spec = kpiSpec({ source: 'invoices', agg: 'sum', column: 'balance_due', filters: [{ column: 'status', op: '=', value: 'OPEN' }] });
+    expect(spec).toEqual({
+      source: 'invoices',
+      aggregates: [{ fn: 'sum', column: 'balance_due', as: KPI_ALIAS }],
+      filters: [{ column: 'status', op: '=', value: 'OPEN' }],
+    });
+    expect(kpiSpec({ source: 's', agg: 'count' }).aggregates).toEqual([{ fn: 'count', as: KPI_ALIAS }]);
+    expect(() => validateQuerySpec(spec)).not.toThrow();
+  });
+
+  it('extracts a value, or null for empty / NULL aggregates', () => {
+    expect(kpiValue(result([[KPI_ALIAS, 'DECIMAL']], [[12.5]]))).toBe(12.5);
+    expect(kpiValue(result([[KPI_ALIAS, 'DECIMAL']], [['7']]))).toBe(7);
+    expect(kpiValue(result([[KPI_ALIAS, 'DECIMAL']], [[null]]))).toBeNull();
+    expect(kpiValue(result([[KPI_ALIAS, 'DECIMAL']], []))).toBeNull();
+  });
+});
+
+describe('chart', () => {
+  it('builds grouped specs with sensible default ordering', () => {
+    const bar = chartSpec({ source: 'invoices', type: 'bar', x: 'customer_name', y: 'balance_due', agg: 'sum', limit: 10 });
+    expect(bar).toEqual({
+      source: 'invoices',
+      select: ['customer_name'],
+      groupBy: ['customer_name'],
+      aggregates: [{ fn: 'sum', column: 'balance_due', as: CHART_ALIAS }],
+      orderBy: [{ column: CHART_ALIAS, dir: 'desc' }],
+      limit: 10,
+    });
+    expect(() => validateQuerySpec(bar)).not.toThrow();
+
+    const line = chartSpec({ source: 's', type: 'line', x: 'month', y: 'amt', agg: 'sum' });
+    expect(line.orderBy).toEqual([{ column: 'month', dir: 'asc' }]);
+    expect(line.limit).toBe(50);
+
+    // orderBy on the y column is rewritten to the aggregate alias
+    const sorted = chartSpec({ source: 's', type: 'bar', x: 'c', y: 'amt', agg: 'sum', orderBy: [{ column: 'amt', dir: 'asc' }] });
+    expect(sorted.orderBy).toEqual([{ column: CHART_ALIAS, dir: 'asc' }]);
+
+    expect(chartSpec({ source: 's', type: 'bar', x: 'c', agg: 'count' }).aggregates).toEqual([{ fn: 'count', as: CHART_ALIAS }]);
+    expect(chartSpec({ source: 's', type: 'bar', x: 'c', y: 'v' })).toEqual({ source: 's', select: ['c', 'v'], limit: 50 });
+    expect(() => chartSpec({ source: 's', type: 'bar', x: 'c' })).toThrow(/y is required/);
+    expect(() => chartSpec({ source: 's', type: 'bar', x: 'c', agg: 'sum' })).toThrow(/requires y/);
+  });
+
+  it('maps rows to points', () => {
+    const cfg = { source: 's', type: 'bar' as const, x: 'c', y: 'v', agg: 'sum' as const };
+    const pts = chartPoints(result([['c', 'STRING'], [CHART_ALIAS, 'DECIMAL']], [['A', 10], [null, '5'], ['C', null]]), cfg);
+    expect(pts).toEqual([
+      { label: 'A', value: 10 },
+      { label: '(null)', value: 5 },
+      { label: 'C', value: null },
+    ]);
+  });
+
+  it('lays out bars from the zero line, including negatives', () => {
+    const g = chartGeometry(
+      [{ label: 'A', value: 100 }, { label: 'B', value: -50 }, { label: 'C', value: null }],
+      { type: 'bar', width: 400, height: 200, margin: { top: 0, right: 0, bottom: 0, left: 0 } },
+    );
+    expect(g.bars).toHaveLength(3);
+    const [a, b, c] = g.bars;
+    expect(a!.y + a!.height).toBeCloseTo(g.zeroY);
+    expect(b!.y).toBeCloseTo(g.zeroY);
+    expect(c!.height).toBe(0);
+    expect(g.yTicks.length).toBeGreaterThan(2);
+    expect(g.linePath).toBe('');
+  });
+
+  it('draws a line that breaks on nulls and thins x labels', () => {
+    const points = Array.from({ length: 30 }, (_, i) => ({ label: `Long label number ${i}`, value: i === 10 ? null : i }));
+    const g = chartGeometry(points, { type: 'line', width: 300, height: 150 });
+    expect(g.dots).toHaveLength(29);
+    expect(g.linePath.match(/M/g)).toHaveLength(2);
+    expect(g.xLabels.length).toBeLessThan(points.length);
+    expect(g.xLabels[0]!.label.endsWith('…')).toBe(true);
+    expect(g.xLabels[0]!.full).toBe("Long label number 0");
+  });
+
+  it('handles an empty series', () => {
+    const g = chartGeometry([], { type: 'bar', width: 300, height: 150 });
+    expect(g.bars).toEqual([]);
+    expect(g.xLabels).toEqual([]);
+  });
+});
+
+describe('invoices', () => {
+  it('builds the invoice list table with status/customer filters and column overrides', () => {
+    const t = invoiceListTable({ status: 'OPEN', customer: 'Acme', columns: { balance: 'open_amount' }, pageSize: 10 });
+    expect(t.source).toBe('invoices');
+    expect(t.columns).toContain('open_amount');
+    expect(t.columns).toContain('invoice_id');
+    expect(t.filters).toEqual([
+      { column: 'status', op: '=', value: 'OPEN' },
+      { column: 'customer_name', op: '=', value: 'Acme' },
+    ]);
+    expect(t.orderBy).toEqual([{ column: 'invoice_date', dir: 'desc' }]);
+    expect(invoiceListTable().filters).toBeUndefined();
+  });
+
+  it('builds detail specs, or null for a missing id', () => {
+    expect(invoiceDetailSpecs('')).toBeNull();
+    expect(invoiceDetailSpecs(undefined)).toBeNull();
+    const specs = invoiceDetailSpecs(' INV-1 ', { linesSource: 'lines', lineColumns: { invoiceId: 'inv' } })!;
+    expect(specs.header).toEqual({ source: 'invoices', filters: [{ column: 'invoice_id', op: '=', value: 'INV-1' }], limit: 1 });
+    expect(specs.lines.source).toBe('lines');
+    expect(specs.lines.filters).toEqual([{ column: 'inv', op: '=', value: 'INV-1' }]);
+    expect(() => validateQuerySpec(specs.lines)).not.toThrow();
+  });
+
+  it('detects not-found', () => {
+    const empty = result([['invoice_id', 'STRING']], []);
+    expect(invoiceDetailView(empty, empty)).toEqual({ found: false });
+    const found = invoiceDetailView(result([['invoice_id', 'STRING']], [['INV-1']]), empty);
+    expect(found).toMatchObject({ found: true, invoice: { invoice_id: 'INV-1' } });
+  });
+
+  it('statusToken', () => {
+    expect(statusToken('PAST_DUE')).toBe('past-due');
+    expect(statusToken(null)).toBe('');
+  });
+});
+
+describe('sample data', () => {
+  it('is deterministic and internally consistent', () => {
+    const t = sampleTables();
+    expect(Object.keys(t).sort()).toEqual(['ar_aging', 'customers', 'invoice_lines', 'invoices', 'payments']);
+    for (const table of Object.values(t)) {
+      for (const row of table.rows) expect(row).toHaveLength(table.columns.length);
+    }
+    const inv = rowsToObjects(t.invoices!);
+    expect(inv.length).toBe(140);
+    const statuses = new Set(inv.map((r) => r.status));
+    for (const s of ['PAID', 'OPEN', 'PAST_DUE']) expect(statuses.has(s)).toBe(true);
+    for (const r of inv) {
+      expect((r.total_amount as number) - (r.amount_paid as number)).toBeCloseTo(r.balance_due as number, 2);
+    }
+    const lines = rowsToObjects(t.invoice_lines!);
+    const first = inv[0]!;
+    const sum = lines.filter((l) => l.invoice_id === first.invoice_id).reduce((s, l) => s + (l.line_amount as number), 0);
+    expect(sum).toBeCloseTo(first.total_amount as number, 2);
+    expect(sampleTables()).toBe(t);
+  });
+});

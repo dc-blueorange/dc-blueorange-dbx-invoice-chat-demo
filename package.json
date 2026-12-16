@@ -1,0 +1,16 @@
+{
+  "name": "dbx-widgets",
+  "private": true,
+  "type": "module",
+  "description": "Embeddable Databricks data components (Web Components + React) with a credential-holding proxy.",
+  "packageManager": "pnpm@10.0.0",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dev": "pnpm --filter @dbx-widgets/elements build && pnpm --filter @dbx-widgets/server dev",
+    "dev:react": "pnpm --filter @dbx-widgets/example-react dev",
+    "build": "pnpm -r build",
+    "build:app": "pnpm --filter @dbx-widgets/elements build && node scripts/build-app.mjs",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck"
+  }
+}
