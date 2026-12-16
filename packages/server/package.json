@@ -1,0 +1,28 @@
+{
+  "name": "@dbx-widgets/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Credential-holding proxy that runs allow-listed, parameterized Databricks SQL queries for dbx-widgets components.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@dbx-widgets/core": "workspace:*",
+    "express": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.3",
+    "@types/node": "^22.10.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2"
+  }
+}

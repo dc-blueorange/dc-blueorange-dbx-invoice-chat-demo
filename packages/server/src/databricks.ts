@@ -1,0 +1,179 @@
+/**
+ * Minimal Databricks SQL Statement Execution API client.
+ * https://docs.databricks.com/api/workspace/statementexecution
+ */
+import type { ColumnInfo } from '@dbx-widgets/core';
+import type { Auth } from './config.js';
+import type { StatementParameter } from './sql.js';
+
+export class DatabricksError extends Error {
+  override readonly name = 'DatabricksError';
+  constructor(
+    message: string,
+    /** Databricks error_code or a local code (TIMEOUT, HTTP_<status>, …). */
+    readonly code: string,
+    readonly httpStatus?: number,
+  ) {
+    super(message);
+  }
+}
+
+export interface DatabricksClientOptions {
+  host: string;
+  auth: Auth;
+  warehouseId: string;
+  /** Overall deadline for a statement, seconds. */
+  timeoutS: number;
+  fetch?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
+
+export interface ExecuteOptions {
+  /** Stop reading result chunks after this many rows. */
+  maxRows: number;
+  signal?: AbortSignal;
+}
+
+export interface StatementRows {
+  columns: ColumnInfo[];
+  /** Raw JSON_ARRAY rows (strings / nulls); coerce with coerceRows. */
+  rows: unknown[][];
+}
+
+interface StatementResponse {
+  statement_id?: string;
+  status?: { state?: string; error?: { error_code?: string; message?: string } };
+  manifest?: { schema?: { columns?: { name: string; type_name?: string; type_text?: string }[] } };
+  result?: ResultChunk;
+}
+
+interface ResultChunk {
+  data_array?: unknown[][];
+  next_chunk_internal_link?: string;
+}
+
+const RUNNING = new Set(['PENDING', 'RUNNING']);
+
+/** The Statement API accepts wait_timeout of 0 or 5–50 seconds. */
+export function waitTimeout(timeoutS: number): string {
+  return `${Math.min(50, Math.max(5, Math.floor(timeoutS)))}s`;
+}
+
+export class DatabricksClient {
+  private cachedToken: { token: string; exp: number } | null = null;
+  private readonly fetchImpl: typeof fetch;
+  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly now: () => number;
+
+  constructor(private readonly opts: DatabricksClientOptions) {
+    this.fetchImpl = opts.fetch ?? ((...a: Parameters<typeof fetch>) => globalThis.fetch(...a));
+    this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.now = opts.now ?? Date.now;
+  }
+
+  private async token(forceRefresh = false): Promise<string> {
+    const { auth, host } = this.opts;
+    if (auth.kind === 'pat') return auth.token;
+    if (!forceRefresh && this.cachedToken && this.now() < this.cachedToken.exp - 60_000) return this.cachedToken.token;
+    const res = await this.fetchImpl(`${host}/oidc/v1/token`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${auth.clientId}:${auth.clientSecret}`).toString('base64')}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: 'grant_type=client_credentials&scope=all-apis',
+    });
+    if (!res.ok) throw new DatabricksError(`OAuth token request failed (${res.status})`, 'AUTH_FAILED', res.status);
+    const body = (await res.json()) as { access_token: string; expires_in: number };
+    this.cachedToken = { token: body.access_token, exp: this.now() + body.expires_in * 1000 };
+    return body.access_token;
+  }
+
+  /** Authenticated JSON request; on 401 with OAuth, refreshes the token once and retries. */
+  private async api<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
+    // Only ever call relative API paths on the configured host, so the bearer token cannot be sent elsewhere.
+    if (!path.startsWith('/api/2.0/')) throw new DatabricksError(`Refusing non-API path: ${path}`, 'BAD_RESPONSE');
+    const url = `${this.opts.host}${path}`;
+    const res = await this.fetchImpl(url, {
+      ...init,
+      headers: { Authorization: `Bearer ${await this.token(retried)}`, 'Content-Type': 'application/json', ...(init.headers as Record<string, string>) },
+    });
+    if (res.status === 401 && this.opts.auth.kind === 'oauth' && !retried) {
+      this.cachedToken = null;
+      return this.api<T>(path, init, true);
+    }
+    if (!res.ok) {
+      let code = `HTTP_${res.status}`;
+      let message = `Databricks API error ${res.status}`;
+      try {
+        const body = (await res.json()) as { error_code?: string; message?: string };
+        if (body.error_code) code = body.error_code;
+        if (body.message) message = body.message;
+      } catch {
+        /* ignore */
+      }
+      throw new DatabricksError(message, code, res.status);
+    }
+    return (await res.json()) as T;
+  }
+
+  private async cancel(statementId: string): Promise<void> {
+    try {
+      await this.api(`/api/2.0/sql/statements/${encodeURIComponent(statementId)}/cancel`, { method: 'POST' });
+    } catch {
+      /* best effort */
+    }
+  }
+
+  async execute(sql: string, parameters: StatementParameter[], opts: ExecuteOptions): Promise<StatementRows> {
+    const deadline = this.now() + this.opts.timeoutS * 1000;
+    let resp = await this.api<StatementResponse>('/api/2.0/sql/statements', {
+      method: 'POST',
+      signal: opts.signal,
+      body: JSON.stringify({
+        warehouse_id: this.opts.warehouseId,
+        statement: sql,
+        parameters,
+        wait_timeout: waitTimeout(this.opts.timeoutS),
+        on_wait_timeout: 'CONTINUE',
+        disposition: 'INLINE',
+        format: 'JSON_ARRAY',
+        row_limit: opts.maxRows + 1,
+      }),
+    });
+
+    let delay = 500;
+    while (RUNNING.has(resp.status?.state ?? '')) {
+      const id = resp.statement_id;
+      if (!id) throw new DatabricksError('Statement response missing statement_id', 'BAD_RESPONSE');
+      if (opts.signal?.aborted || this.now() >= deadline) {
+        await this.cancel(id);
+        if (opts.signal?.aborted) throw new DatabricksError('Query cancelled', 'CANCELLED');
+        throw new DatabricksError(`Query exceeded ${this.opts.timeoutS}s`, 'TIMEOUT');
+      }
+      await this.sleep(Math.min(delay, Math.max(0, deadline - this.now())));
+      delay = Math.min(delay * 1.5, 2000);
+      resp = await this.api<StatementResponse>(`/api/2.0/sql/statements/${encodeURIComponent(id)}`, { signal: opts.signal });
+    }
+
+    const state = resp.status?.state;
+    if (state !== 'SUCCEEDED') {
+      const err = resp.status?.error;
+      throw new DatabricksError(err?.message ?? `Statement ${state ?? 'UNKNOWN'}`, err?.error_code ?? state ?? 'UNKNOWN');
+    }
+
+    const columns: ColumnInfo[] = (resp.manifest?.schema?.columns ?? []).map((c) => ({
+      name: c.name,
+      type: c.type_name ?? c.type_text ?? 'STRING',
+    }));
+    const rows: unknown[][] = [...(resp.result?.data_array ?? [])];
+    let next = resp.result?.next_chunk_internal_link;
+    while (next && rows.length <= opts.maxRows) {
+      const chunk = await this.api<ResultChunk>(next, { signal: opts.signal });
+      rows.push(...(chunk.data_array ?? []));
+      next = chunk.next_chunk_internal_link;
+    }
+    return { columns, rows };
+  }
+}

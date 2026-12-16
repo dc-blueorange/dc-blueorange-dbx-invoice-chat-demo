@@ -1,0 +1,122 @@
+import { QueryValidationError, validateQuerySpec, type HealthInfo, type SourceInfo } from '@dbx-widgets/core';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import type { ServerConfig } from './config.js';
+import { DatabricksError } from './databricks.js';
+import { createExecutor, type Executor } from './executor.js';
+import { MockQueryError } from './mock.js';
+
+export interface AppOptions {
+  config: ServerConfig;
+  /** Defaults to a mock or Databricks executor according to config.mode. */
+  executor?: Executor;
+  /** Directories served as static files at the site root (e.g. the elements bundle and demo page). */
+  staticDirs?: string[];
+  /** Mount path for the API. */
+  basePath?: string;
+  logger?: Pick<Console, 'error' | 'warn' | 'info'>;
+}
+
+interface ApiError {
+  status: number;
+  code: string;
+  message: string;
+}
+
+/** Map an error to a client-safe response; details of upstream failures are logged, never returned. */
+export function toApiError(err: unknown): ApiError {
+  if (err instanceof QueryValidationError) return { status: 400, code: 'INVALID_QUERY', message: err.message };
+  if (err instanceof MockQueryError) {
+    return err.code === 'UNKNOWN_COLUMN'
+      ? { status: 400, code: 'UNKNOWN_COLUMN', message: err.message }
+      : { status: 404, code: 'NO_SAMPLE_DATA', message: err.message };
+  }
+  if (err instanceof DatabricksError) {
+    const text = `${err.code} ${err.message}`;
+    if (/UNRESOLVED_COLUMN|UNRESOLVED_ATTRIBUTE/i.test(text)) return { status: 400, code: 'UNKNOWN_COLUMN', message: 'The query references a column that does not exist in this source' };
+    if (/TABLE_OR_VIEW_NOT_FOUND|SCHEMA_NOT_FOUND|CATALOG_NOT_FOUND/i.test(text)) return { status: 502, code: 'SOURCE_NOT_FOUND', message: 'The configured table or view was not found in Databricks' };
+    if (/PERMISSION_DENIED|INSUFFICIENT_PERMISSIONS|UNAUTHORIZED|AUTH_FAILED|HTTP_40[13]/i.test(text)) return { status: 502, code: 'UPSTREAM_PERMISSION', message: 'The server is not permitted to read this source' };
+    if (err.code === 'TIMEOUT') return { status: 504, code: 'TIMEOUT', message: 'The query took too long' };
+    if (err.code === 'CANCELLED') return { status: 499, code: 'CANCELLED', message: 'The query was cancelled' };
+    return { status: 502, code: 'UPSTREAM_ERROR', message: 'The data query failed' };
+  }
+  const e = err as { type?: string; status?: number };
+  if (e?.type === 'entity.too.large') return { status: 413, code: 'TOO_LARGE', message: 'Request body too large' };
+  if (e?.type === 'entity.parse.failed') return { status: 400, code: 'INVALID_JSON', message: 'Request body is not valid JSON' };
+  return { status: 500, code: 'INTERNAL', message: 'Internal server error' };
+}
+
+function originAllowed(config: ServerConfig, origin: string): boolean {
+  return config.allowedOrigins === '*' || config.allowedOrigins.includes(origin.replace(/\/+$/, ''));
+}
+
+export function createApp(opts: AppOptions): express.Express {
+  const { config } = opts;
+  const executor = opts.executor ?? createExecutor(config);
+  const log = opts.logger ?? console;
+  const base = opts.basePath ?? '/api/dbx';
+  const app = express();
+  app.disable('x-powered-by');
+
+  const api = express.Router();
+
+  // CORS: only for explicitly allowed origins. Same-origin requests (no Origin header, or matching host) need nothing.
+  api.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    const origin = req.headers.origin;
+    if (origin) {
+      res.vary('Origin');
+      if (originAllowed(config, origin)) {
+        res.setHeader('Access-Control-Allow-Origin', config.allowedOrigins === '*' ? '*' : origin);
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+        res.setHeader('Access-Control-Max-Age', '600');
+      }
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(origin && !originAllowed(config, origin) ? 403 : 204).end();
+      return;
+    }
+    next();
+  });
+  api.use(express.json({ limit: '32kb', type: 'application/json' }));
+
+  api.get('/health', (_req, res) => {
+    const body: HealthInfo = { ok: true, mode: executor.mode, sources: [...config.sources.keys()] };
+    res.json(body);
+  });
+
+  api.get('/sources', (_req, res) => {
+    const body: SourceInfo[] = [...config.sources.values()].map((s) => ({ name: s.name, ...(config.exposeFqn ? { fqn: s.fqn } : {}) }));
+    res.json(body);
+  });
+
+  api.post('/query', async (req, res) => {
+    const spec = validateQuerySpec(req.body, { maxLimit: 100_000 });
+    const source = config.sources.get(spec.source);
+    if (!source) {
+      res.status(404).json({ error: `Unknown source '${spec.source}'`, code: 'UNKNOWN_SOURCE' });
+      return;
+    }
+    // Abort upstream work if the browser goes away.
+    const ac = new AbortController();
+    res.on('close', () => {
+      if (!res.writableFinished) ac.abort();
+    });
+    res.json(await executor.execute(spec, source, { signal: ac.signal }));
+  });
+
+  api.use((_req, res) => {
+    res.status(404).json({ error: 'Not found', code: 'NOT_FOUND' });
+  });
+
+  api.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    const apiErr = toApiError(err);
+    if (apiErr.status >= 500) log.error(`[dbx-widgets] ${req.method} ${req.originalUrl} failed:`, err);
+    if (!res.headersSent) res.status(apiErr.status).json({ error: apiErr.message, code: apiErr.code });
+  });
+
+  app.use(base, api);
+  for (const dir of opts.staticDirs ?? []) app.use(express.static(dir, { index: 'index.html', fallthrough: true }));
+  return app;
+}
