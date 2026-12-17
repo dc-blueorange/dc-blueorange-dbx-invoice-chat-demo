@@ -1,0 +1,4 @@
+# Only the library packages and examples. The sibling invoice-chat/ app is intentionally NOT part of this workspace.
+packages:
+  - packages/*
+  - examples/*

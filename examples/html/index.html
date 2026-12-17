@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="data:," />
+  <title>dbx-widgets · drop-in Databricks components</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700&family=Inconsolata:wght@400;600&display=swap" />
+  <link rel="stylesheet" href="theme.css" />
+  <!-- The whole library: one script tag. data-endpoint is optional (defaults to /api/dbx). -->
+  <script src="/dbx-widgets.js" data-endpoint="/api/dbx" defer></script>
+</head>
+<body>
+  <header class="site-bar">
+    <a class="brand" href="index.html">dbx<span>-widgets</span></a>
+    <nav class="pages" aria-label="Pages">
+      <a href="index.html" aria-current="page">Receivables</a>
+      <a href="customer.html">Customer</a>
+    </nav>
+    <span id="mode" class="mode">checking…</span>
+  </header>
+  <section class="hero">
+    <p class="eyebrow">dbx-widgets · <strong>Receivables</strong></p>
+    <h1>Accounts receivable</h1>
+    <p class="lede">Every panel below is a drop-in <code>&lt;dbx-*&gt;</code> element querying Databricks through the dbx-widgets proxy.</p>
+  </section>
+
+  <main>
+    <section class="row kpis" aria-label="Key figures">
+      <dbx-kpi source="invoices" agg="sum" column="balance_due" label="Open receivables" format="currency"
+        filters='[{"column":"balance_due","op":">","value":0}]'></dbx-kpi>
+      <dbx-kpi source="invoices" agg="sum" column="balance_due" label="Overdue balance" format="currency"
+        filters='[{"column":"status","op":"=","value":"Overdue"}]'></dbx-kpi>
+      <dbx-kpi source="invoices" agg="count" label="Overdue invoices"
+        filters='[{"column":"status","op":"=","value":"Overdue"}]'></dbx-kpi>
+      <dbx-kpi source="invoices" agg="avg" column="total_amount" label="Average invoice" format="currency"></dbx-kpi>
+    </section>
+
+    <section class="row two" aria-label="Charts">
+      <!-- Who owes: the paying (bill-to) account, as in the Genie space's instructions. -->
+      <dbx-chart heading="Overdue balance by account (top 10)" source="invoices" type="bar"
+        x="bill_to_customer_name" y="balance_due" agg="sum" limit="10" format="currency"
+        filters='[{"column":"status","op":"=","value":"Overdue"}]'></dbx-chart>
+      <!-- monthly_sales → v_monthly_sales; line charts show the latest `limit` months. -->
+      <dbx-chart heading="Monthly sales incl. tax (last 24 months)" source="monthly_sales" type="line"
+        x="month" y="sales_incl_tax" limit="24" format="currency"></dbx-chart>
+    </section>
+
+    <h2 class="section">Invoices</h2>
+    <section class="row split">
+      <dbx-invoice-list id="invoices" heading="All invoices" page-size="12"></dbx-invoice-list>
+      <!-- for="invoices" follows the list's selection with no JavaScript -->
+      <dbx-invoice-detail for="invoices" heading="Invoice detail"></dbx-invoice-detail>
+    </section>
+
+    <h2 class="section">Any table or view</h2>
+    <dbx-table heading="Recent payments" source="payments"
+      columns="payment_date,payment_reference,invoice_id,payment_method,amount"
+      order-by="payment_date desc" page-size="8" formats="amount:currency,invoice_id:text"></dbx-table>
+
+    <h2 class="section">Ask about this page</h2>
+    <!-- Answers use the widgets' data: KPIs and charts cover every row; each table sends its first 20 pages
+         (more with "Fetch 20 more pages"), fetched through /query. The /chat route itself never runs a query. -->
+    <dbx-chat heading="Ask about this page" scope="main"></dbx-chat>
+
+    <details>
+      <summary>How this page is built</summary>
+      <pre>&lt;script src="/dbx-widgets.js" data-endpoint="/api/dbx"&gt;&lt;/script&gt;
+
+&lt;dbx-kpi source="invoices" agg="sum" column="balance_due" label="Open receivables" format="currency"
+  filters='[{"column":"balance_due","op":"&gt;","value":0}]'&gt;&lt;/dbx-kpi&gt;
+
+&lt;dbx-chart source="invoices" type="bar" x="bill_to_customer_name" y="balance_due" agg="sum" limit="10"&gt;&lt;/dbx-chart&gt;
+&lt;dbx-chart source="monthly_sales" type="line" x="month" y="sales_incl_tax" limit="24"&gt;&lt;/dbx-chart&gt;
+
+&lt;dbx-invoice-list id="invoices"&gt;&lt;/dbx-invoice-list&gt;
+&lt;dbx-invoice-detail for="invoices"&gt;&lt;/dbx-invoice-detail&gt;
+
+&lt;dbx-table source="payments" order-by="payment_date desc" page-size="8"&gt;&lt;/dbx-table&gt;
+
+&lt;dbx-chat heading="Ask about this page" scope="main"&gt;&lt;/dbx-chat&gt;</pre>
+      <p>The proxy maps <code>source="invoices"</code> to a Unity Catalog table or view using env vars
+        (default <code>dbx_demos.invoices.v_invoice_detail</code>; override with <code>DBX_CATALOG</code>, <code>DBX_SCHEMA</code>,
+        <code>DBX_SOURCE_INVOICES</code>, …). The browser never sees credentials or SQL.</p>
+      <p><code>&lt;dbx-chat&gt;</code> sends the widgets' data to the proxy's <code>/chat</code> route, which asks a
+        Databricks-hosted Claude model. KPIs and charts are computed over every row; each table sends its
+        first 20 pages, not just the one on screen, and "Fetch 20 more pages" adds more. Those rows are fetched
+        through the same <code>/query</code> route the widgets use. The model itself cannot run queries:
+        questions that need other data get "I can only use the data provided on the page".</p>
+    </details>
+  </main>
+
+  <script>
+    fetch('/api/dbx/health').then((r) => r.json()).then((h) => {
+      const el = document.getElementById('mode');
+      el.textContent = h.mode === 'mock' ? 'Mock data' : 'Live · Databricks';
+      el.className = `mode ${h.mode}`;
+    }).catch(() => { document.getElementById('mode').textContent = 'Proxy unreachable'; });
+  </script>
+</body>
+</html>

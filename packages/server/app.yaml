@@ -1,0 +1,38 @@
+# Databricks App manifest for the dbx-widgets proxy.
+# `pnpm build:app` copies this file into dist-app/ next to the bundled server.mjs.
+#
+# It uses the same setup as the invoice-chat app: add the Genie space as an app
+# resource with the key "genie-space", and the server runs queries on that
+# space's SQL warehouse. Give the app's service principal:
+#   - CAN RUN on the Genie space (to look up its warehouse)
+#   - CAN USE on that SQL warehouse
+#   - SELECT on the tables and views below (dbx_demos.invoices.*)
+#   - CAN QUERY on the chat model's serving endpoint (DBX_CHAT_MODEL), if chat is on
+# Databricks Apps injects DATABRICKS_HOST, DATABRICKS_CLIENT_ID,
+# DATABRICKS_CLIENT_SECRET and DATABRICKS_APP_PORT; the server reads all four.
+command: ['node', 'server.mjs']
+
+env:
+  - name: GENIE_SPACE_ID
+    valueFrom: genie-space
+  # Or name the warehouse directly (add a SQL warehouse resource with key "sql-warehouse"):
+  # - name: DATABRICKS_WAREHOUSE_ID
+  #   valueFrom: sql-warehouse
+  - name: DBX_MOCK
+    value: 'false'
+  - name: DBX_CATALOG
+    value: 'dbx_demos'
+  - name: DBX_SCHEMA
+    value: 'invoices'
+  # Chat about on-page data: a Claude model served by the workspace. Add its serving
+  # endpoint as an app resource with key "chat-model" (CAN QUERY), then either keep the
+  # default name below or read it from the resource:
+  - name: DBX_CHAT_MODEL
+    value: 'databricks-claude-sonnet-5-5'
+  # - name: DBX_CHAT_MODEL
+  #   valueFrom: chat-model
+  # - name: DBX_CHAT        # turn chat off
+  #   value: 'false'
+  # Point a logical source at a different table or view:
+  # - name: DBX_SOURCE_INVOICES
+  #   value: 'finance.ar.v_invoice_detail'
