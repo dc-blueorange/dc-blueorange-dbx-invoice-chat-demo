@@ -73,9 +73,9 @@ describe('limitSnapshots', () => {
   });
 
   it('caps rows per widget and says so', () => {
-    const [out] = limitSnapshots([snap(500)]);
+    const [out] = limitSnapshots([snap(2500)]);
     expect(out!.rows).toHaveLength(CHAT_LIMITS.rowsPerWidget);
-    expect(out!.summary).toMatch(/trimmed to 200 of 500 rows/);
+    expect(out!.summary).toMatch(/trimmed to 2000 of 2500 rows/);
   });
 
   it('caps widget count and cell length', () => {
@@ -127,7 +127,7 @@ describe('snapshot builders', () => {
   it('chart lists points', () => {
     const s = chartSnapshot({ title: 'Top', type: 'bar', xLabel: 'Customer', yLabel: 'Balance', points: [{ label: 'A', text: '$1' }] });
     expect(s).toMatchObject({ widget: 'dbx-chart', title: 'Top', columns: ['Customer', 'Balance'], rows: [['A', '$1']] });
-    expect(s.summary).toBe('bar chart, 1 point');
+    expect(s.summary).toBe('bar chart, 1 point.');
   });
 
   it('table describes paging, sort and filters with labels', () => {

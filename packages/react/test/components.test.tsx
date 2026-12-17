@@ -214,7 +214,7 @@ describe('DbxChart', () => {
     const f = installFetch(() => data);
     const { container } = render(<DbxChart source="invoices" x="customer_name" y="balance_due" agg="sum" limit={10} format="currency" heading="Balances" />);
     await waitFor(() => expect(container.querySelectorAll('path.dbx-bar')).toHaveLength(2));
-    expect(f.specs[0]).toMatchObject({ groupBy: ['customer_name'], orderBy: [{ column: CHART_ALIAS, dir: 'desc' }], limit: 10 });
+    expect(f.specs[0]).toMatchObject({ groupBy: ['customer_name'], orderBy: [{ column: CHART_ALIAS, dir: 'desc' }], limit: 11 });
     expect(container.querySelector('svg')!.getAttribute('aria-label')).toBe('Balances: sum of balance_due by customer_name, 3 points');
 
     fireEvent.pointerEnter(container.querySelector('rect.dbx-hit[data-index="0"]')!);

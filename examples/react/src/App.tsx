@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
+import { CustomerView } from './Customer.js';
 import { DbxChart, DbxChat, DbxInvoiceDetail, DbxInvoiceList, DbxKpi, DbxTable, type Filter } from '@dbx-widgets/react';
 
 // Status values and AR rules follow the dbx_demos.invoices data (see the Genie space's instructions):
@@ -7,16 +8,59 @@ const OPEN_AR: Filter[] = [{ column: 'balance_due', op: '>', value: 0 }];
 const OVERDUE: Filter[] = [{ column: 'status', op: '=', value: 'Overdue' }];
 const STATUSES = ['', 'Open', 'Overdue', 'Partially Paid', 'Paid', 'Written Off'] as const;
 
+type View = 'receivables' | 'customer';
+const readView = (): View => (new URLSearchParams(location.search).get('view') === 'customer' ? 'customer' : 'receivables');
+
+/** Two views, switched by ?view= so each can be linked (no router dependency). */
 export function App() {
+  const [view, setView] = useState<View>(readView);
+  useEffect(() => {
+    const onPop = () => setView(readView());
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  const go = (next: View) => (e: MouseEvent) => {
+    e.preventDefault();
+    const url = new URL(location.href);
+    url.search = next === 'customer' ? '?view=customer' : '';
+    history.pushState(null, '', url);
+    setView(next);
+  };
+  return (
+    <>
+      <header className="site-bar">
+        <a className="brand" href="?" onClick={go('receivables')}>
+          dbx<span>-widgets</span>
+        </a>
+        <nav className="pages" aria-label="Pages">
+          <a href="?" aria-current={view === 'receivables' ? 'page' : undefined} onClick={go('receivables')}>
+            Receivables
+          </a>
+          <a href="?view=customer" aria-current={view === 'customer' ? 'page' : undefined} onClick={go('customer')}>
+            Customer
+          </a>
+        </nav>
+      </header>
+      <section className="hero">
+        <p className="eyebrow">
+          dbx-widgets · <strong>{view === 'customer' ? 'Customer' : 'Receivables'}</strong>
+        </p>
+        <h1>{view === 'customer' ? 'Customer detail' : 'Accounts receivable'}</h1>
+        <p className="lede">
+          React components from <code>@dbx-widgets/react</code>, reading through the dbx-widgets proxy.
+        </p>
+      </section>
+      <main>{view === 'customer' ? <CustomerView /> : <Receivables />}</main>
+    </>
+  );
+}
+
+function Receivables() {
   const [status, setStatus] = useState<string>('');
   const [selected, setSelected] = useState<string | null>(null);
 
   return (
-    <main>
-      <header>
-        <h1>Receivables</h1>
-        <p>React components from <code>@dbx-widgets/react</code>, reading through the dbx-widgets proxy.</p>
-      </header>
+    <>
 
       <section className="kpis">
         <DbxKpi source="invoices" agg="sum" column="balance_due" filters={OPEN_AR} label="Open receivables" format="currency" />
@@ -31,7 +75,7 @@ export function App() {
       </section>
 
       <div className="filters">
-        <label>
+        <label className="field">
           Status{' '}
           <select value={status} onChange={(e) => { setStatus(e.target.value); setSelected(null); }}>
             {STATUSES.map((s) => <option key={s} value={s}>{s || 'All'}</option>)}
@@ -62,9 +106,10 @@ export function App() {
       </section>
 
       <section>
-        {/* Answers come only from what the components above are showing; the chat never runs a query. */}
+        {/* KPIs and charts cover every row; tables send their first 20 pages ("Fetch 20 more pages" adds more).
+            The chat route itself never runs a query. */}
         <DbxChat heading="Ask about this page" />
       </section>
-    </main>
+    </>
   );
 }

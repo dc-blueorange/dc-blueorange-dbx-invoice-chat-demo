@@ -1,5 +1,6 @@
 import {
   chartGeometry,
+  chartLimitNote,
   chartPoints,
   chartSnapshot,
   chartSpec,
@@ -58,6 +59,8 @@ export class DbxChart extends DbxElement {
     }
     .tip b { display: block; font-variant-numeric: tabular-nums; font-size: 13px; }
     .toolbar { position: absolute; top: 12px; right: 12px; }
+    /* Keep a long heading clear of the Table/Chart toggle (wider when buttons are uppercase). */
+    .heading { padding-right: 84px; }
     .toolbar .btn { font-size: 12px; padding: 2px 8px; }
   `;
 
@@ -67,6 +70,8 @@ export class DbxChart extends DbxElement {
 
   /** Last loaded points. */
   points: ChartPoint[] = [];
+  /** Rows the chart query returned (one beyond the limit means more categories exist than are shown). */
+  #rows = 0;
   private showTable = false;
   private resizeObserver: ResizeObserver | undefined;
   private lastWidth = 0;
@@ -116,6 +121,7 @@ export class DbxChart extends DbxElement {
     this.valueFormat();
     const result = await this.query(chartSpec(cfg), signal);
     this.points = chartPoints(result, cfg, { locale: this.attr('locale') ?? undefined });
+    this.#rows = result.rows.length;
     if (!this.points.length) {
       this.renderState('empty', 'No data');
       return;
@@ -135,6 +141,7 @@ export class DbxChart extends DbxElement {
         xLabel: humanize(cfg.x),
         yLabel: yLabelText,
         points: this.points.map((p) => ({ label: p.label, text: formatValue(p.value, fmt, fmtOpts) })),
+        limitNote: chartLimitNote(cfg, this.#rows),
       }),
     );
     const toggle = h(

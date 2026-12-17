@@ -174,6 +174,22 @@ describe('createDatabricksChatModel', () => {
     expect((err as Error).message).not.toContain('secret');
   });
 
+  it.each([
+    [400, 'prompt is too long: 210000 tokens > 200000 maximum'],
+    [400, "This model's maximum context length is 200000 tokens"],
+    [413, 'Request Entity Too Large'],
+  ])('answers HTTP %i "%s" with the too-much-data reply', async (status, text) => {
+    const fetchStub = async () => new Response(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: text } }), { status, headers: { 'content-type': 'application/json' } });
+    const model = createDatabricksChatModel({ client: dbxClient(), model: 'm', fetch: fetchStub as unknown as typeof fetch });
+    await expect(model.answer(request)).resolves.toEqual({ answer: 'The page has too much data to answer from; try a narrower view.', truncated: true });
+  });
+
+  it('other 400s stay upstream errors', async () => {
+    const fetchStub = async () => new Response(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'messages: roles must alternate' } }), { status: 400, headers: { 'content-type': 'application/json' } });
+    const model = createDatabricksChatModel({ client: dbxClient(), model: 'm', fetch: fetchStub as unknown as typeof fetch });
+    await expect(model.answer(request)).rejects.toMatchObject({ name: 'ChatUpstreamError', code: 'CHAT_UPSTREAM' });
+  });
+
   it('maps token failures to chat errors, never query wording', async () => {
     const client = { host: 'https://example.test', bearerToken: vi.fn(async () => Promise.reject(new DatabricksError('Query exceeded 30s', 'TIMEOUT'))) };
     const model = createDatabricksChatModel({ client, model: 'm' });
@@ -226,15 +242,15 @@ describe('POST /chat', () => {
     expect((await res.json()).code).toBe('INVALID_CHAT_REQUEST');
   });
 
-  it('accepts bodies above 32kb on /chat, trims them, and rejects above 320kb', async () => {
+  it('accepts bodies above 32kb on /chat, trims them, and rejects above 520kb', async () => {
     const chat = fakeModel(async (req) => ({ answer: String(req.context[0]!.rows.length) }));
     const base = await start({ chat });
-    const rows = Array.from({ length: 900 }, (_, i) => [`customer ${i} `.repeat(4), i]);
+    const rows = Array.from({ length: 2500 }, (_, i) => [`customer ${i} `.repeat(4), i]);
     const big = { question: 'q', context: [{ widget: 'dbx-table', columns: ['a', 'b'], rows }] };
     const res = await post(`${base}/chat`, big);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ answer: '200' });
-    const tooBig = { question: 'q', context: [{ widget: 'dbx-table', columns: ['a'], rows: Array.from({ length: 900 }, () => ['x'.repeat(400)]) }] };
+    expect(await res.json()).toEqual({ answer: '2000' });
+    const tooBig = { question: 'q', context: [{ widget: 'dbx-table', columns: ['a'], rows: Array.from({ length: 1500 }, () => ['x'.repeat(400)]) }] };
     expect((await post(`${base}/chat`, tooBig)).status).toBe(413);
     // /query keeps its 32kb limit.
     expect((await post(`${base}/query`, { source: 'invoices', select: Array.from({ length: 3000 }, () => 'invoice_number') })).status).toBe(413);

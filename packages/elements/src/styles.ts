@@ -1,5 +1,6 @@
 /**
- * Shared shadow-DOM styles. Every visual token is a CSS custom property, so host pages theme widgets with
+ * Shared shadow-DOM styles. Every visual token is a CSS custom property (buttons also take
+ * `--dbx-button-radius` and `--dbx-button-transform`), so host pages theme widgets with
  * e.g. `dbx-table { --dbx-accent: #0a7; }`. `theme="dark"` / `theme="auto"` switch to the dark token set.
  */
 export const baseStyles = /* css */ `
@@ -53,7 +54,8 @@ export const baseStyles = /* css */ `
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 button { font: inherit; color: inherit; }
 .btn {
-  background: var(--_surface); border: 1px solid var(--_border); border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 13px;
+  background: var(--_surface); border: 1px solid var(--_border); border-radius: var(--dbx-button-radius, 6px); padding: 4px 10px; cursor: pointer; font-size: 13px;
+  text-transform: var(--dbx-button-transform, none);
 }
 .btn:hover:not(:disabled) { border-color: var(--_accent); color: var(--_accent); }
 .btn:disabled { opacity: .45; cursor: default; }

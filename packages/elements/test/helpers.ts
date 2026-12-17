@@ -1,7 +1,7 @@
 import type { QueryResult, QuerySpec } from '@dbx-widgets/core';
 import { vi } from 'vitest';
 
-export type Reply = QueryResult | { status: number; body: unknown } | Promise<QueryResult> | (() => Promise<never>);
+export type Reply = QueryResult | { status: number; body: unknown } | Promise<QueryResult | { status: number; body: unknown }> | (() => Promise<never>);
 
 export const result = (columns: [string, string][], rows: QueryResult['rows'], truncated = false): QueryResult => ({
   columns: columns.map(([name, type]) => ({ name, type })),

@@ -1,5 +1,6 @@
 import {
   CHART_ALIAS,
+  CHAT_LIMITS,
   CHAT_MESSAGES,
   CHAT_PAGE_ONLY_REPLY,
   DbxError,
@@ -268,7 +269,7 @@ describe('DbxChat', () => {
     await ask('q');
     await waitFor(() => expect(chat).toHaveBeenCalled());
     const body = JSON.stringify(chat.mock.calls[0]![0]);
-    expect(new TextEncoder().encode(body).length).toBeLessThan(320 * 1024);
+    expect(new TextEncoder().encode(body).length).toBeLessThan(CHAT_LIMITS.requestBytes);
     expect(chat.mock.calls[0]![0].context ?? []).toHaveLength(30);
   });
 

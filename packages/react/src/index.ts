@@ -1,5 +1,6 @@
-export { DbxProvider, useDbxClient, useDbxQuery, useDbxSnapshot, useDbxSnapshots, SnapshotRegistry, type DbxProviderProps, type DbxQueryState } from './context.js';
+export { DbxProvider, useDbxClient, useDbxQuery, useDbxSnapshot, useDbxSnapshots, useDbxChatData, SnapshotRegistry, type ChatDataProvider, type DbxProviderProps, type DbxQueryState } from './context.js';
 export { DbxChat, type DbxChatProps } from './DbxChat.js';
+export { DbxPicker, type DbxPickerProps } from './DbxPicker.js';
 export { DbxTable, type DbxTableProps } from './DbxTable.js';
 export { DbxKpi, type DbxKpiProps } from './DbxKpi.js';
 export { DbxChart, type DbxChartProps } from './DbxChart.js';
@@ -7,4 +8,4 @@ export { DbxInvoiceList, DbxInvoiceDetail, type DbxInvoiceListProps, type DbxInv
 export { DataTable, type DataTableProps } from './DataTable.js';
 export { reactStyles } from './styles.js';
 export type { CommonProps } from './frame.js';
-export { createClient, type DbxClient, type QuerySpec, type QueryResult, type Filter, type OrderBy, type AggFn, type ValueFormat, type ChatRequest, type ChatResponse, type WidgetSnapshot } from '@dbx-widgets/core';
+export { createClient, type DbxClient, type QuerySpec, type QueryResult, type Filter, type OrderBy, type AggFn, type ValueFormat, type ChatRequest, type ChatResponse, type WidgetSnapshot, type PickerOption, type Scalar } from '@dbx-widgets/core';

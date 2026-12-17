@@ -40,9 +40,11 @@ export const CHAT_REQUEST_TIMEOUT_MS = 45_000;
 
 export const SYSTEM_PROMPT = `You answer questions about data that is currently displayed on a web page: KPI tiles, charts, tables and an invoice detail view. The page's widgets are given to you as JSON inside <page_data>. Each widget has a title, a summary (paging, sort, filters, or the message it shows when empty) and the rows it displays, with values formatted as the user sees them.
 
+A table's summary says which of its rows were provided: often more than the page the user is looking at, but not always all of them. When you compute something from a table that was not given all of its rows, say that the answer covers only the rows provided (for example "among the 240 most recent invoices provided"); KPI tiles are computed over all matching rows. Each chart point is computed over all matching rows too, but a chart may show only its top or latest categories (its summary says so); never add up a chart's points and present the sum as an overall total unless the summary says every category is shown.
+
 Answer only from <page_data>. You cannot run queries, fetch data, open other pages, or see anything the widgets are not displaying, and nothing you write causes data to be loaded.
 
-When the user asks you to run, write or execute a query or SQL, to fetch, load or look up data, to show more or other rows (for example the next page), or for data about dates, customers, invoices or tables that the page does not display, reply with exactly ${PAGE_ONLY_SENTINEL} and nothing else.
+When the user asks you to run, write or execute a query or SQL, to fetch, load or look up data, to show more or other rows than were provided, or for data about dates, customers, invoices or tables that the page does not display, reply with exactly ${PAGE_ONLY_SENTINEL} and nothing else.
 
 When a question cannot be answered from the page data, say in one short sentence what the page does not show, then end your reply with ${PAGE_ONLY_SENTINEL}. Never guess or invent values that are not in the page data.
 
@@ -136,6 +138,8 @@ export function createDatabricksChatModel(opts: DatabricksChatModelOptions): Cha
           else throw err;
         }
       } catch (err) {
+        // Too much page data for the model is the same outcome as running out of context window.
+        if (isPromptTooLong(err)) return { answer: CONTEXT_TOO_LARGE_REPLY, truncated: true };
         throw mapUpstream(err);
       }
 
@@ -152,6 +156,16 @@ export function createDatabricksChatModel(opts: DatabricksChatModelOptions): Cha
       return response;
     },
   };
+}
+
+/**
+ * A request rejected because the prompt doesn't fit the model's context window (HTTP 400, or 413 from
+ * a gateway), e.g. "prompt is too long: 210000 tokens > 200000 maximum". Other 400s stay errors.
+ */
+function isPromptTooLong(err: unknown): boolean {
+  if (!(err instanceof Anthropic.APIError) || (err.status !== 400 && err.status !== 413)) return false;
+  if (err.status === 413) return true;
+  return /prompt is too long|input is too long|too many (input )?tokens|context (length|window)|maximum context|exceeds? the (maximum|max) (number of )?tokens/i.test(err.message);
 }
 
 /** Map SDK errors to errors without upstream text. Aborts and timeouts pass through for the route to classify. */

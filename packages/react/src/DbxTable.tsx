@@ -1,4 +1,6 @@
 import {
+  chatRowCount,
+  visiblePageBeyondChatRows,
   DEFAULT_PAGE_SIZE,
   INITIAL_TABLE_STATE,
   nextSort,
@@ -9,6 +11,8 @@ import {
   tableSnapshot,
   tableSpec,
   tableView,
+  tableChatData,
+  TableRowCache,
   type ColumnInfo,
   type Filter,
   type OrderBy,
@@ -18,8 +22,8 @@ import {
   type ValueFormat,
   type WidgetSnapshot,
 } from '@dbx-widgets/core';
-import { useState, type ReactNode } from 'react';
-import { useDbxQuery, useDbxSnapshot } from './context.js';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useDbxClient, useDbxQuery, useDbxSnapshot, type ChatDataProvider } from './context.js';
 import { DataTable } from './DataTable.js';
 import { Frame, StateMessage, useSpec, type CommonProps } from './frame.js';
 
@@ -60,6 +64,16 @@ export function PagedTable({ config, formats, labels, hidden, wrap, emptyMessage
     setStored((prev) => ({ key: configKey, state: update(prev.key === configKey ? prev.state : INITIAL_TABLE_STATE) }));
 
   const { data, error, loading } = useDbxQuery(configError ? null : tableSpec(config, state));
+  const client = useDbxClient();
+  const chatRows = useRef<TableRowCache>(null as unknown as TableRowCache);
+  if (!chatRows.current) chatRows.current = new TableRowCache();
+  // A new client (or endpoint) refetches the chat rows. New filters or sort start a new cache by
+  // themselves, and paging keeps it, so follow-up questions and "Fetch more" don't re-query.
+  useEffect(() => chatRows.current.reset(), [client]);
+  // The provider for what is on screen now (null while reloading), so one that started fetching
+  // before the user paged, sorted or reloaded can hand over instead of describing the old page.
+  const currentChat = useRef<ChatDataProvider | null>(null);
+  let chatData: ChatDataProvider | undefined;
 
   let body: ReactNode;
   let snapshot: WidgetSnapshot | null = null;
@@ -85,6 +99,22 @@ export function PagedTable({ config, formats, labels, hidden, wrap, emptyMessage
         filters: config.filters,
         label: (col) => labels?.[col] ?? humanize(col),
       });
+      // For the chat: the first `pages` pages with the same filters and sort, not only this page.
+      const pageSize = config.pageSize ?? DEFAULT_PAGE_SIZE;
+      const sort = state.sort ?? config.orderBy?.[0] ?? null;
+      const onScreen = snapshot;
+      const provider: ChatDataProvider = async (pages, signal) => {
+        // Paged far past the row cap: send what is on screen rather than rows the user isn't looking at.
+        if (visiblePageBeyondChatRows(state.page, pageSize)) return { snapshot: onScreen };
+        const got = await chatRows.current.get((spec, o) => client.query(spec, o), config, state.sort, chatRowCount(pages, pageSize, state.page), signal);
+        // Re-rendered while fetching (paged, sorted, reloaded): `onScreen` and `state.page` are no longer
+        // what is shown. Start again from the current render (after paging, the rows are still cached).
+        const now = currentChat.current;
+        if (now !== provider) return now ? now(pages, signal) : null;
+        const all = tableCells({ columns: got.columns, rows: got.rows, formats, labels, hidden, locale: common.locale, currency: common.currency });
+        return tableChatData({ visibleRows: onScreen.rows, widget, title: common.heading, columns: all.columns, rows: all.rows, total: got.total, hasMore: got.hasMore, capped: got.capped, page: state.page, pageSize, sort, filters: config.filters, label: (col) => labels?.[col] ?? humanize(col) });
+      };
+      chatData = provider;
       const selectedIndex = isSelected ? view.rows.findIndex((r) => isSelected(r, view.columns)) : -1;
       body = (
         <>
@@ -130,7 +160,8 @@ export function PagedTable({ config, formats, labels, hidden, wrap, emptyMessage
   }
   // While a reload is in flight the previous data is still on screen, but `snapshot` may already pair it
   // with the new page, sort, filters or props: report nothing until the new data arrives.
-  useDbxSnapshot(loading ? null : snapshot);
+  currentChat.current = !loading && snapshot?.rows.length ? (chatData ?? null) : null;
+  useDbxSnapshot(loading ? null : snapshot, snapshot?.rows.length ? chatData : undefined);
   return (
     <Frame {...common} busy={loading}>
       {body}

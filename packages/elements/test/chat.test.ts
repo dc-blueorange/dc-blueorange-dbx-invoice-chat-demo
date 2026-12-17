@@ -1,4 +1,4 @@
-import { CHART_ALIAS, CHAT_MESSAGES, CHAT_PAGE_ONLY_REPLY, DbxError, KPI_ALIAS, type ChatRequest, type ChatResponse, type DbxClient, type HealthInfo } from '@dbx-widgets/core';
+import { CHART_ALIAS, CHAT_LIMITS, CHAT_MESSAGES, CHAT_PAGE_ONLY_REPLY, DbxError, KPI_ALIAS, type ChatRequest, type ChatResponse, type DbxClient, type HealthInfo } from '@dbx-widgets/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DbxChat, type DbxChart, type DbxInvoiceDetail, type DbxKpi, type DbxTable } from '../src/index.js';
 import { flush, installFetch, mount, result, shadow } from './helpers.js';
@@ -324,12 +324,13 @@ describe('<dbx-chat>', () => {
   it('trims a large page before sending', async () => {
     const { client, chat } = fakeClient();
     const el = await mountChat(client);
-    vi.spyOn(el, 'collectSnapshots').mockReturnValue(
-      Array.from({ length: 30 }, () => ({ widget: 'dbx-table', columns: ['a'], rows: Array.from({ length: 500 }, (_, i) => [`customer name ${i} `.repeat(6)]) })),
+    vi.spyOn(el, 'collectChatData').mockResolvedValue(
+      Array.from({ length: 30 }, () => ({ snapshot: { widget: 'dbx-table', columns: ['a'], rows: Array.from({ length: 2000 }, (_, i) => [`customer name ${i} `.repeat(6)]) } })),
     );
     await el.ask('q');
     const body = JSON.stringify(chat.mock.calls[0]![0]);
-    expect(new TextEncoder().encode(body).length).toBeLessThan(320 * 1024);
+    expect(new TextEncoder().encode(body).length).toBeLessThan(CHAT_LIMITS.requestBytes);
+    expect(new TextEncoder().encode(body).length).toBeGreaterThan(CHAT_LIMITS.contextBytes / 2);
   });
 
   it.each([
