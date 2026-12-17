@@ -45,6 +45,10 @@ export class DbxTable extends DbxElement {
   protected state: TableState = { ...INITIAL_TABLE_STATE };
   protected lastView: TableView | undefined;
   readonly #chatRows = new TableRowCache();
+  /** Client the chat rows were fetched with; a different one (new `client` or `endpoint`) refetches. */
+  #chatClient: unknown;
+  /** Set while the pager or a sort header reloads: the data is unchanged, so the chat rows stay cached. */
+  #navigating = false;
 
   protected override onAttributeChange(name: string): void {
     if (CONFIG_ATTRIBUTES.has(name)) this.state = { ...INITIAL_TABLE_STATE };
@@ -100,8 +104,10 @@ export class DbxTable extends DbxElement {
   protected async load(signal: AbortSignal): Promise<void> {
     const cfg = this.tableConfig();
     const formats = this.formats();
-    // A reload (refresh, new filters, endpoint or client) may change the data: the chat refetches.
-    this.#chatRows.reset();
+    // A reload other than paging or sorting (refresh(), new filters or endpoint) may change the data:
+    // the chat refetches. New filters or sort start a new cache anyway; paging keeps it.
+    if (!this.#navigating) this.#chatRows.reset();
+    this.#navigating = false;
     const result = await this.query(tableSpec(cfg, this.state), signal);
     const view = tableView(result, cfg, this.state);
     this.lastView = view;
@@ -120,6 +126,7 @@ export class DbxTable extends DbxElement {
       sort: this.state.sort ?? cfg.orderBy?.[0] ?? null,
       onSort: (column) => {
         this.state = { sort: nextSort(this.state.sort, column), page: 0 };
+        this.#navigating = true;
         void this.refresh();
       },
       onRowClick: (row, i) => this.onRowClick(row, i),
@@ -161,6 +168,10 @@ export class DbxTable extends DbxElement {
     if (visiblePageBeyondChatRows(this.state.page, cfg.pageSize)) return { snapshot: visible };
     const sort = this.state.sort ?? cfg.orderBy?.[0] ?? null;
     const client = this.getClientInstance();
+    if (client !== this.#chatClient) {
+      this.#chatClient = client;
+      this.#chatRows.reset();
+    }
     let got;
     try {
       got = await this.#chatRows.get((spec, o) => client.query(spec, o), cfg, this.state.sort, chatRowCount(pages, cfg.pageSize, this.state.page), signal);
@@ -189,6 +200,7 @@ export class DbxTable extends DbxElement {
   private renderPager(view: TableView): HTMLElement {
     const go = (page: number) => {
       this.state = { ...this.state, page };
+      this.#navigating = true;
       void this.refresh();
     };
     return h(

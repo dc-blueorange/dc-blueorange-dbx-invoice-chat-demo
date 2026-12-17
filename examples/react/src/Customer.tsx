@@ -31,7 +31,8 @@ export function CustomerView() {
       )}
       <section>
         {/* Tables send all their rows (20 pages at first, then "Fetch 20 more pages"); one customer fits whole. */}
-        <DbxChat heading="Ask about this customer" />
+        {/* key: a new customer starts a new conversation (earlier answers were about another one). */}
+        <DbxChat key={customer || 'none'} heading="Ask about this customer" />
       </section>
     </>
   );

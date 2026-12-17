@@ -80,6 +80,28 @@ describe('DbxChat with paged tables', () => {
     expect(chat.mock.calls[2]![0].context[0]!.summary).toMatch(/^All 100 rows provided\./);
   });
 
+  it('paging the table keeps the chat rows cached', async () => {
+    const { client, chat, specs } = makeClient(100);
+    render(
+      <DbxProvider client={client}>
+        <DbxInvoiceList heading="Invoices" pageSize={2} />
+        <DbxChat />
+      </DbxProvider>,
+    );
+    await screen.findByText('INV-0');
+    await ask('q');
+    await waitFor(() => expect(chat).toHaveBeenCalledTimes(1));
+    const chunks = () => specs.filter((s) => !s.aggregates && s.offset !== undefined && (s.limit ?? 0) > 3).length;
+    const before = chunks();
+    await act(async () => {
+      fireEvent.click(screen.getByText('Next ›'));
+    });
+    await screen.findByText('INV-2');
+    await ask('q2');
+    await waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
+    expect(chunks()).toBe(before);
+  });
+
   it('Clear goes back to 20 pages', async () => {
     const { client, chat } = makeClient(100);
     render(

@@ -67,8 +67,9 @@ export function PagedTable({ config, formats, labels, hidden, wrap, emptyMessage
   const client = useDbxClient();
   const chatRows = useRef<TableRowCache>(null as unknown as TableRowCache);
   if (!chatRows.current) chatRows.current = new TableRowCache();
-  // New data (refetch, new filters, client or endpoint): the chat refetches its rows too.
-  useEffect(() => chatRows.current.reset(), [data]);
+  // A new client (or endpoint) refetches the chat rows. New filters or sort start a new cache by
+  // themselves, and paging keeps it, so follow-up questions and "Fetch more" don't re-query.
+  useEffect(() => chatRows.current.reset(), [client]);
   let chatData: ChatDataProvider | undefined;
 
   let body: ReactNode;

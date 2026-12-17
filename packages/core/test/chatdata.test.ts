@@ -21,7 +21,7 @@ function source(total: number, opts: { failCount?: boolean; maxRows?: number } =
   const calls: QuerySpec[] = [];
   const query = vi.fn<QueryFn>(async (spec) => {
     calls.push(spec);
-    if (spec.aggregates) {
+    if (spec.aggregates && !spec.groupBy) {
       if (opts.failCount) throw new Error('count failed');
       return { columns: [{ name: 'n', type: 'LONG' }], rows: [[total]], truncated: false } satisfies QueryResult;
     }
@@ -32,22 +32,30 @@ function source(total: number, opts: { failCount?: boolean; maxRows?: number } =
       n = opts.maxRows;
       truncated = true;
     }
-    return { columns: [{ name: 'i', type: 'LONG' }], rows: Array.from({ length: n }, (_, k) => [offset + k]), truncated };
+    // Every selected column (default: one column "i") holds the row number; grouped queries add a count.
+    const names = spec.select ?? ['i'];
+    const extra = spec.aggregates?.map((a) => a.as) ?? [];
+    return {
+      columns: [...names, ...extra].map((name) => ({ name, type: 'LONG' })),
+      rows: Array.from({ length: n }, (_, k) => [...names.map(() => offset + k), ...extra.map(() => 1)]),
+      truncated,
+    };
   });
-  return { query, calls, rowCalls: () => calls.filter((c) => !c.aggregates) };
+  return { query, calls, rowCalls: () => calls.filter((c) => !c.aggregates && c.offset !== undefined), probes: () => calls.filter((c) => !c.aggregates && c.offset === undefined) };
 }
 
 const cfg = { source: 'invoices', columns: ['i'], filters: [{ column: 'status', op: '=' as const, value: 'Open' }], orderBy: [{ column: 'i', dir: 'desc' as const }], pageSize: 12 };
 
 describe('TableRowCache', () => {
   it('fetches the requested rows from the top with the table filters and sort, plus the total', async () => {
-    const { query, calls, rowCalls } = source(70_510);
+    const { query, calls, rowCalls, probes } = source(70_510);
     const got = await new TableRowCache().get(query, cfg, null, 240);
     expect(got.rows).toHaveLength(240);
     expect(got.rows[0]).toEqual([0]);
     expect(got.total).toBe(70_510);
     expect(got.hasMore).toBe(true);
     expect(rowCalls()).toEqual([{ source: 'invoices', select: ['i'], filters: cfg.filters, orderBy: cfg.orderBy, limit: 241, offset: 0 }]);
+    expect(probes()).toEqual([{ source: 'invoices', select: ['i'], filters: cfg.filters, orderBy: cfg.orderBy, limit: 1 }]);
     expect(calls.find((c) => c.aggregates)).toEqual({ source: 'invoices', filters: cfg.filters, aggregates: [{ fn: 'count', as: 'n' }] });
   });
 
@@ -247,5 +255,52 @@ describe('review fixes', () => {
     expect(truncated).toBe(true);
     const exact = await loadPickerOptions(source(PICKER_MAX_OPTIONS).query, { source: 'customers', valueColumn: 'i' });
     expect(exact.truncated).toBe(false);
+  });
+});
+
+describe('second review fixes', () => {
+  it('keeps unsortable columns out of the tie-breakers even when the table lists its columns', async () => {
+    const calls: QuerySpec[] = [];
+    const query: QueryFn = async (spec) => {
+      calls.push(spec);
+      if (spec.aggregates) return { columns: [{ name: 'n', type: 'LONG' }], rows: [[1]], truncated: false };
+      return { columns: [{ name: 'id', type: 'LONG' }, { name: 'attrs', type: 'MAP<STRING,STRING>' }, { name: 'v', type: 'VARIANT' }], rows: [[1, null, null]].slice(0, spec.limit), truncated: false };
+    };
+    await new TableRowCache().get(query, { source: 't', columns: ['id', 'attrs', 'v'] }, null, 5);
+    const chunk = calls.find((c) => !c.aggregates && c.offset !== undefined)!;
+    expect(chunk.orderBy).toEqual([{ column: 'id', dir: 'asc' }]);
+  });
+
+  it('retries a failed count on the next call', async () => {
+    let fail = true;
+    const query: QueryFn = async (spec) => {
+      if (spec.aggregates) {
+        if (fail) throw new Error('transient');
+        return { columns: [{ name: 'n', type: 'LONG' }], rows: [[1_000]], truncated: false };
+      }
+      const offset = spec.offset ?? 0;
+      const n = Math.max(0, Math.min(spec.limit ?? 1_000, 1_000 - offset));
+      return { columns: [{ name: 'i', type: 'LONG' }], rows: Array.from({ length: n }, (_, k) => [offset + k]), truncated: false };
+    };
+    const cache = new TableRowCache();
+    expect((await cache.get(query, cfg, null, 10)).total).toBeNull();
+    fail = false;
+    expect((await cache.get(query, cfg, null, 10)).total).toBe(1_000);
+  });
+
+  it('the picker groups by value and label, so repeated values are listed once', async () => {
+    const calls: QuerySpec[] = [];
+    const query: QueryFn = async (spec) => {
+      calls.push(spec);
+      // Even if a source returns a value twice (e.g. two labels), it is listed once.
+      return {
+        columns: [{ name: 'customer_id', type: 'LONG' }, { name: 'customer_name', type: 'STRING' }, { name: 'dbx_picker_rows', type: 'LONG' }],
+        rows: [[1, 'Acme', 40], [1, 'Acme Inc', 2], [2, 'Globex', 7]],
+        truncated: false,
+      };
+    };
+    const { options } = await loadPickerOptions(query, { source: 'invoices', valueColumn: 'customer_id', labelColumn: 'customer_name' });
+    expect(calls[0]).toMatchObject({ select: ['customer_id', 'customer_name'], groupBy: ['customer_id', 'customer_name'], aggregates: [{ fn: 'count', as: 'dbx_picker_rows' }] });
+    expect(options).toEqual([{ value: 1, label: 'Acme' }, { value: 2, label: 'Globex' }]);
   });
 });

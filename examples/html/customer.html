@@ -98,6 +98,8 @@
     const view = document.getElementById('customer-view');
     const empty = document.getElementById('empty');
     const template = document.getElementById('customer-template');
+    const chat = document.querySelector('dbx-chat');
+    let current = null;
 
     function withCustomer(base, id) {
       return JSON.stringify([...JSON.parse(base || '[]'), { column: 'customer_id', op: '=', value: id }]);
@@ -105,6 +107,11 @@
 
     function show(id) {
       const chosen = id !== '' && id !== null && id !== undefined;
+      // A new customer starts a new conversation: earlier answers (and fetched pages) were about another one.
+      if ((chosen ? id : null) !== current) {
+        current = chosen ? id : null;
+        chat.clear?.(); // not yet defined on first load (the bundle is deferred), when there is nothing to clear
+      }
       empty.hidden = chosen;
       view.hidden = !chosen;
       if (!chosen) {

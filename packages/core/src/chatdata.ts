@@ -103,10 +103,11 @@ export class TableRowCache {
     const totalPromise = this.#totalKnown ? null : countRows(query, base, signal);
     totalPromise?.catch(() => undefined); // awaited below; don't report it unhandled if a row fetch throws first
     if (!this.#order && !this.#done && this.#rows.length <= count) {
-      // Learn the column names (one row) when the table doesn't list them, to build the tie-breakers.
-      const columns = base.select ? null : (await query({ ...base, limit: 1 }, { signal })).columns;
+      // Learn the column types (one row) to build the tie-breakers: unsortable types (MAP, VARIANT, …)
+      // must stay out of ORDER BY whether or not the table lists its columns.
+      const columns = (await query({ ...base, limit: 1 }, { signal })).columns;
       signal?.throwIfAborted();
-      const names = base.select ?? columns!.filter((c) => !UNSORTABLE.test(c.type)).map((c) => c.name);
+      const names = columns.filter((c) => !UNSORTABLE.test(c.type)).map((c) => c.name);
       const sorted = base.orderBy ?? [];
       const ties = names.filter((n) => !sorted.some((o) => o.column === n)).map((column) => ({ column, dir: 'asc' as const }));
       this.#order = [...sorted, ...ties].slice(0, 100);
@@ -122,7 +123,8 @@ export class TableRowCache {
     }
     if (totalPromise) {
       this.#total = await totalPromise;
-      this.#totalKnown = true;
+      // A failed count (null) is retried on the next call rather than leaving the total unknown.
+      this.#totalKnown = this.#total !== null;
     }
     if (this.#done) this.#total = this.#rows.length;
     return {

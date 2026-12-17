@@ -164,6 +164,36 @@ describe('review fixes', () => {
   });
 });
 
+describe('second review fixes', () => {
+  const chunkQueries = (specs: QuerySpec[]) => specs.filter((s) => !s.aggregates && s.offset !== undefined && (s.limit ?? 0) > 3).length;
+
+  it('paging the table keeps the chat rows cached (no re-fetch on the next question)', async () => {
+    const { specs } = invoices(100);
+    const list = await mount('dbx-invoice-list', { 'page-size': '2' });
+    const { client } = chatClient();
+    const el = await mountChat(client);
+    await el.ask('q');
+    const before = chunkQueries(specs);
+    shadow(list).querySelector<HTMLButtonElement>('[data-action="next"]')!.click();
+    await flush();
+    await el.ask('q2');
+    expect(chunkQueries(specs)).toBe(before);
+  });
+
+  it('a different client on the table re-fetches the chat rows', async () => {
+    const { specs } = invoices(100);
+    const list = await mount('dbx-invoice-list', { 'page-size': '2' });
+    const { client } = chatClient();
+    const el = await mountChat(client);
+    await el.ask('q');
+    const before = chunkQueries(specs);
+    const { createClient } = await import('../src/index.js');
+    list.client = createClient({ endpoint: '/api/other' });
+    await el.ask('q2');
+    expect(chunkQueries(specs)).toBe(before + 1);
+  });
+});
+
 describe('<dbx-picker>', () => {
   const customers = (n: number) =>
     installFetch((spec) => {
