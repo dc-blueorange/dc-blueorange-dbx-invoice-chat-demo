@@ -172,7 +172,7 @@ pnpm build:app    # writes dist-app/: server.mjs (bundled, no npm install needed
 
 Databricks Apps supplies the host, service-principal credentials and port. To try the bundle locally: `DBX_MOCK=true PORT=8790 node dist-app/server.mjs`.
 
-> **Status:** deployed and verified as a Databricks App, running as its service principal (OAuth M2M) through the Genie space's warehouse. All six sources returned their full row counts, both pages rendered with live data, and the chat answered through the `databricks-claude-sonnet-5-5` endpoint. Locally, live queries are verified with a PAT plus the Genie space, and the bundle in mock mode.
+> **Status:** deployed and verified as a Databricks App, running as its service principal (OAuth M2M) through the Genie space's warehouse. All six sources returned their full row counts, both pages rendered with live data, and the chat answered through the `databricks-claude-sonnet-5-5` endpoint. Redeployed 2026-12-17 with infinite-scrolling lists. On the live app, the invoices list loaded 50 → 200 of 70,510 rows over three scrolls with no duplicates, and sorting returned it to the top. Locally, live queries are verified with a PAT plus the Genie space, and the bundle in mock mode.
 
 ## Repository layout
 
