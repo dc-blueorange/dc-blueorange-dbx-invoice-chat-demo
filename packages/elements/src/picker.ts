@@ -14,7 +14,7 @@ export class DbxPicker extends DbxElement {
     .picker { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     input, select {
       font: inherit; color: inherit; background: var(--_surface); border: 1px solid var(--_border);
-      border-radius: 6px; padding: 6px 8px; min-width: 0;
+      border-radius: min(6px, var(--_radius)); padding: 6px 8px; min-width: 0;
     }
     input { flex: 1 1 180px; }
     select { flex: 2 1 260px; }

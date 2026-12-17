@@ -54,7 +54,7 @@ export class DbxChart extends DbxElement {
     .crosshair { stroke: var(--_muted); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
     .tip {
       position: absolute; pointer-events: none; transform: translate(-50%, calc(-100% - 10px));
-      background: var(--_surface); color: var(--_text); border: 1px solid var(--_border); border-radius: 6px;
+      background: var(--_surface); color: var(--_text); border: 1px solid var(--_border); border-radius: min(6px, var(--_radius));
       padding: 6px 9px; font-size: 12px; white-space: nowrap; box-shadow: 0 2px 8px rgb(0 0 0 / .12);
     }
     .tip b { display: block; font-variant-numeric: tabular-nums; font-size: 13px; }

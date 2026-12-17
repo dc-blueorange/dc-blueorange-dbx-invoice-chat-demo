@@ -62,7 +62,7 @@ button { font: inherit; color: inherit; }
 .btn:focus-visible, th button:focus-visible, tr[tabindex]:focus-visible { outline: 2px solid var(--_accent); outline-offset: 1px; }
 
 /* tables */
-.scroll { overflow: auto; max-height: var(--dbx-table-max-height, 480px); border: 1px solid var(--_border); border-radius: 8px; }
+.scroll { overflow: auto; max-height: var(--dbx-table-max-height, 480px); border: 1px solid var(--_border); border-radius: min(8px, var(--_radius)); }
 table { border-collapse: collapse; width: 100%; font-size: 13px; }
 th, td { padding: 7px 10px; border-bottom: 1px solid var(--_border); text-align: left; white-space: nowrap; }
 tbody tr:last-child td { border-bottom: none; }

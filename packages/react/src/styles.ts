@@ -45,7 +45,7 @@ export const reactStyles = /* css */ `
 .dbx-root .dbx-btn:hover:not(:disabled) { border-color: var(--_accent); color: var(--_accent); }
 .dbx-root .dbx-btn:disabled { opacity: .45; cursor: default; }
 .dbx-root .dbx-btn:focus-visible, .dbx-root th button:focus-visible, .dbx-root tr[tabindex]:focus-visible { outline: 2px solid var(--_accent); outline-offset: 1px; }
-.dbx-root .dbx-scroll { overflow: auto; max-height: var(--dbx-table-max-height, 480px); border: 1px solid var(--_border); border-radius: 8px; }
+.dbx-root .dbx-scroll { overflow: auto; max-height: var(--dbx-table-max-height, 480px); border: 1px solid var(--_border); border-radius: min(8px, var(--_radius)); }
 .dbx-root table { border-collapse: collapse; width: 100%; font-size: 13px; }
 .dbx-root th, .dbx-root td { padding: 7px 10px; border-bottom: 1px solid var(--_border); text-align: left; white-space: nowrap; }
 .dbx-root tbody tr:last-child td { border-bottom: none; }
@@ -82,7 +82,7 @@ export const reactStyles = /* css */ `
 .dbx-root .dbx-crosshair { stroke: var(--_muted); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
 .dbx-root .dbx-tip {
   position: absolute; pointer-events: none; transform: translate(-50%, calc(-100% - 10px)); background: var(--_surface); color: var(--_text);
-  border: 1px solid var(--_border); border-radius: 6px; padding: 6px 9px; font-size: 12px; white-space: nowrap; box-shadow: 0 2px 8px rgb(0 0 0 / .12);
+  border: 1px solid var(--_border); border-radius: min(6px, var(--_radius)); padding: 6px 9px; font-size: 12px; white-space: nowrap; box-shadow: 0 2px 8px rgb(0 0 0 / .12);
 }
 .dbx-root .dbx-tip b { display: block; font-variant-numeric: tabular-nums; font-size: 13px; }
 .dbx-root .dbx-toolbar { position: absolute; top: 12px; right: 12px; }
@@ -101,7 +101,7 @@ export const reactStyles = /* css */ `
 .dbx-root .dbx-chat { display: flex; flex-direction: column; gap: 10px; }
 .dbx-root .dbx-chat-log { display: flex; flex-direction: column; gap: 8px; max-height: var(--dbx-chat-height, 360px); overflow-y: auto; }
 .dbx-root .dbx-chat-log:empty { display: none; }
-.dbx-root .dbx-msg { padding: 8px 10px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 92%; }
+.dbx-root .dbx-msg { padding: 8px 10px; border-radius: min(8px, var(--_radius)); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 92%; }
 .dbx-root .dbx-msg.dbx-user { align-self: flex-end; background: var(--_accent); color: var(--dbx-accent-ink, #fff); }
 .dbx-root .dbx-msg.dbx-assistant { align-self: flex-start; background: var(--_subtle); border: 1px solid var(--_border); }
 .dbx-root .dbx-msg.dbx-note { align-self: center; color: var(--_muted); font-size: 12px; background: none; padding: 2px 4px; }
@@ -111,7 +111,7 @@ export const reactStyles = /* css */ `
 .dbx-root .dbx-chat-form { display: flex; gap: 8px; align-items: flex-end; }
 .dbx-root .dbx-chat-form textarea {
   flex: 1; resize: vertical; min-height: 40px; max-height: 160px; font: inherit; color: inherit; background: var(--_surface);
-  border: 1px solid var(--_border); border-radius: 6px; padding: 8px;
+  border: 1px solid var(--_border); border-radius: min(6px, var(--_radius)); padding: 8px;
 }
 .dbx-root .dbx-chat-form textarea:focus-visible { outline: 2px solid var(--_accent); outline-offset: 1px; }
 .dbx-root .dbx-chat-actions { display: flex; gap: 6px; }
@@ -122,7 +122,7 @@ export const reactStyles = /* css */ `
 .dbx-root .dbx-chat-btns { display: flex; gap: 6px; flex-shrink: 0; }
 .dbx-root .dbx-picker { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .dbx-root .dbx-picker input, .dbx-root .dbx-picker select {
-  font: inherit; color: inherit; background: var(--_surface); border: 1px solid var(--_border); border-radius: 6px; padding: 6px 8px; min-width: 0;
+  font: inherit; color: inherit; background: var(--_surface); border: 1px solid var(--_border); border-radius: min(6px, var(--_radius)); padding: 6px 8px; min-width: 0;
 }
 .dbx-root .dbx-picker input { flex: 1 1 180px; }
 .dbx-root .dbx-picker select { flex: 2 1 260px; }
