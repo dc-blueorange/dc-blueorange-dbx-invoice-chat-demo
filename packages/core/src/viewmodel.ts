@@ -338,8 +338,12 @@ export function chartGeometry(points: ChartPoint[], opts: ChartGeometryOptions):
 
   const maxLabels = Math.max(1, Math.floor((plot.right - plot.left) / 64));
   const every = Math.max(1, Math.ceil(points.length / maxLabels));
+  // Fit each label in the space between shown labels (about 7px per character at 11px, which
+  // covers wide fonts such as Lexend), so neighbours never run into each other.
+  const room = ((plot.right - plot.left) / Math.max(1, points.length)) * every;
+  const maxChars = Math.max(3, Math.min(14, Math.floor((room - 6) / 7)));
   const xLabels = points
-    .map((p, i) => ({ x: centerX(i), label: truncateLabel(p.label), full: p.label, i }))
+    .map((p, i) => ({ x: centerX(i), label: truncateLabel(p.label, maxChars), full: p.label, i }))
     .filter(({ i }) => i % every === 0)
     .map(({ x, label, full }) => ({ x, label, full }));
 

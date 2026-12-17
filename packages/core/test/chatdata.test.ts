@@ -499,3 +499,17 @@ describe('seventh review fixes', () => {
     expect(pts.map((p) => p.label)).toEqual(['2026-02', '2026-03']);
   });
 });
+
+describe('restyle: chart labels', () => {
+  it('x labels are cut to the space between them, so neighbours never overlap on a narrow chart', async () => {
+    const { chartGeometry } = await import('../src/index.js');
+    const points = Array.from({ length: 10 }, (_, i) => ({ label: `Tailspin Toys (Store ${i})`, value: 10 - i }));
+    const narrow = chartGeometry(points, { type: 'bar', width: 320, height: 240 });
+    const gap = narrow.xLabels.length > 1 ? narrow.xLabels[1]!.x - narrow.xLabels[0]!.x : Infinity;
+    for (const l of narrow.xLabels) expect(l.label.length * 7).toBeLessThanOrEqual(gap);
+    expect(narrow.xLabels[0]!.label.endsWith('…')).toBe(true);
+    // Wide charts keep the usual 14 characters.
+    const wide = chartGeometry(points, { type: 'bar', width: 1400, height: 240 });
+    expect(wide.xLabels[0]!.label).toBe('Tailspin Toys…');
+  });
+});
