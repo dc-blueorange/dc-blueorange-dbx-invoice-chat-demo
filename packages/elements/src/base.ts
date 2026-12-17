@@ -1,4 +1,4 @@
-import { emptySnapshot, getClient, isAbortError, type DbxClient, type QueryResult, type QuerySpec, type WidgetSnapshot } from '@dbx-widgets/core';
+import { emptySnapshot, getClient, isAbortError, type ChatData, type DbxClient, type QueryResult, type QuerySpec, type WidgetSnapshot } from '@dbx-widgets/core';
 import { h } from './dom.js';
 import { baseStyles } from './styles.js';
 
@@ -122,6 +122,15 @@ export abstract class DbxElement extends HTMLElementBase {
    */
   snapshot(): WidgetSnapshot | null {
     return this.#snapshot;
+  }
+
+  /**
+   * What this widget contributes to a chat question. By default its snapshot; paged tables override
+   * this to provide their first `pages` pages of rows instead of only the visible one.
+   */
+  async chatData(_pages: number, _signal?: AbortSignal): Promise<ChatData | null> {
+    const snapshot = this.snapshot();
+    return snapshot ? { snapshot } : null;
   }
 
   /** Subclasses call this after rendering data. */

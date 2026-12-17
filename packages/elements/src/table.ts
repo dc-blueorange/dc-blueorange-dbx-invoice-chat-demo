@@ -1,4 +1,5 @@
 import {
+  chatRowCount,
   DEFAULT_PAGE_SIZE,
   INITIAL_TABLE_STATE,
   nextSort,
@@ -11,6 +12,7 @@ import {
   tableSpec,
   tableView,
   humanize,
+  isAbortError,
   type ColumnInfo,
   type Scalar,
   type TableConfig,
@@ -18,6 +20,9 @@ import {
   type TableView,
   type ValueFormat,
   tableCells,
+  tableChatData,
+  TableRowCache,
+  type ChatData,
 } from '@dbx-widgets/core';
 import { COMMON_ATTRIBUTES, DbxElement } from './base.js';
 import { h } from './dom.js';
@@ -38,6 +43,7 @@ export class DbxTable extends DbxElement {
 
   protected state: TableState = { ...INITIAL_TABLE_STATE };
   protected lastView: TableView | undefined;
+  readonly #chatRows = new TableRowCache();
 
   protected override onAttributeChange(name: string): void {
     if (CONFIG_ATTRIBUTES.has(name)) this.state = { ...INITIAL_TABLE_STATE };
@@ -138,6 +144,41 @@ export class DbxTable extends DbxElement {
     if (view.hasPrev || view.hasMore) nodes.push(this.renderPager(view));
     if (view.truncated) nodes.push(h('div', { class: 'notice', role: 'note' }, 'Results were truncated at the server row limit.'));
     this.show(...nodes);
+  }
+
+  /**
+   * For the chat: the first `pages` pages of rows (same filters and sort as on screen), not only the
+   * visible page. Falls back to the visible snapshot while nothing is shown or if fetching fails.
+   */
+  override async chatData(pages: number, signal?: AbortSignal): Promise<ChatData | null> {
+    const visible = this.snapshot();
+    if (!visible || !this.lastView || !visible.rows.length) return visible ? { snapshot: visible } : null;
+    const cfg = this.tableConfig();
+    const sort = this.state.sort ?? cfg.orderBy?.[0] ?? null;
+    const client = this.getClientInstance();
+    let got;
+    try {
+      got = await this.#chatRows.get((spec, o) => client.query(spec, o), cfg, this.state.sort, chatRowCount(pages, cfg.pageSize), signal);
+    } catch (err) {
+      signal?.throwIfAborted();
+      if (isAbortError(err)) throw err;
+      return { snapshot: visible };
+    }
+    const labels = this.labels();
+    const cells = tableCells({ columns: got.columns, rows: got.rows, formats: this.formats(), labels, hidden: this.hiddenColumns(cfg), ...this.formatOptions });
+    return tableChatData({
+      widget: this.localName,
+      title: this.attr('heading'),
+      columns: cells.columns,
+      rows: cells.rows,
+      total: got.total,
+      hasMore: got.hasMore,
+      page: this.state.page,
+      pageSize: cfg.pageSize ?? DEFAULT_PAGE_SIZE,
+      sort,
+      filters: cfg.filters,
+      label: (col) => labels?.[col] ?? humanize(col),
+    });
   }
 
   private renderPager(view: TableView): HTMLElement {

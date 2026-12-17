@@ -1,6 +1,6 @@
 import { CHART_ALIAS, KPI_ALIAS } from '@dbx-widgets/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { configure, DbxChart, DbxInvoiceDetail, DbxInvoiceList, DbxKpi, DbxTable, ELEMENTS } from '../src/index.js';
+import { configure, DbxChart, DbxInvoiceDetail, DbxInvoiceList, DbxKpi, DbxPicker, DbxTable, ELEMENTS } from '../src/index.js';
 import { flush, installFetch, mount, result, shadow, text } from './helpers.js';
 
 afterEach(() => {
@@ -13,13 +13,14 @@ const never = () => new Promise<never>(() => {});
 const XSS = '<img src=x onerror="window.__pwned=1">';
 
 describe('registration', () => {
-  it('defines all six elements once', () => {
+  it('defines all seven elements once', () => {
     expect(customElements.get('dbx-table')).toBe(DbxTable);
     expect(customElements.get('dbx-kpi')).toBe(DbxKpi);
     expect(customElements.get('dbx-chart')).toBe(DbxChart);
     expect(customElements.get('dbx-invoice-list')).toBe(DbxInvoiceList);
     expect(customElements.get('dbx-invoice-detail')).toBe(DbxInvoiceDetail);
-    expect(Object.keys(ELEMENTS)).toHaveLength(6);
+    expect(customElements.get('dbx-picker')).toBe(DbxPicker);
+    expect(Object.keys(ELEMENTS)).toHaveLength(7);
   });
 
   it('re-importing does not throw', async () => {

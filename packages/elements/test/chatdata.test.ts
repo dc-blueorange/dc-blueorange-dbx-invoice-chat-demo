@@ -1,0 +1,177 @@
+import type { ChatRequest, ChatResponse, DbxClient, HealthInfo, QuerySpec } from '@dbx-widgets/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { DbxChat, DbxPicker } from '../src/index.js';
+import '../src/index.js';
+import { flush, installFetch, mount, result, shadow } from './helpers.js';
+
+afterEach(() => {
+  document.body.replaceChildren();
+  vi.unstubAllGlobals();
+});
+
+/** A fake `invoices` source of `total` rows that honours limit, offset and COUNT(*). */
+function invoices(total: number, opts: { failRows?: () => boolean } = {}) {
+  return installFetch((spec: QuerySpec) => {
+    if (spec.aggregates) return result([['n', 'LONG']], [[total]]);
+    if (opts.failRows?.() && (spec.limit ?? 0) > 3) return { status: 500, body: { error: 'boom' } };
+    const offset = spec.offset ?? 0;
+    const n = Math.max(0, Math.min(spec.limit ?? total, total - offset));
+    return result(
+      [['invoice_id', 'LONG'], ['invoice_number', 'STRING'], ['customer_name', 'STRING'], ['status', 'STRING']],
+      Array.from({ length: n }, (_, k) => [offset + k, `INV-${offset + k}`, 'Acme', 'Open']),
+    );
+  });
+}
+
+function chatClient() {
+  const chat = vi.fn(async (_req: ChatRequest): Promise<ChatResponse> => ({ answer: 'ok' }));
+  const client: DbxClient = {
+    endpoint: '/api/dbx',
+    query: vi.fn(),
+    sources: vi.fn(),
+    health: vi.fn(async (): Promise<HealthInfo> => ({ ok: true, mode: 'databricks', sources: [], chat: { available: true } })),
+    chat: (req) => chat(req),
+  };
+  return { client, chat };
+}
+
+async function mountChat(client: DbxClient): Promise<DbxChat> {
+  const el = document.createElement('dbx-chat');
+  el.client = client;
+  document.body.append(el);
+  await flush();
+  return el;
+}
+
+const note = (el: Element) => shadow(el).querySelector('.note')?.textContent ?? '';
+const moreButton = (el: Element) => shadow(el).querySelector<HTMLButtonElement>('[data-action="more"]')!;
+
+describe('<dbx-chat> with paged tables', () => {
+  it('sends the first 20 pages of a table, says how much of it, and fetches 20 more on request', async () => {
+    const { specs } = invoices(100);
+    await mount('dbx-invoice-list', { heading: 'All invoices', 'page-size': '2' });
+    const { client, chat } = chatClient();
+    const el = await mountChat(client);
+    expect(moreButton(el).hidden).toBe(true);
+
+    await el.ask('how many?');
+    const table = chat.mock.calls[0]![0].context.find((s) => s.widget === 'dbx-invoice-list')!;
+    expect(table.rows).toHaveLength(40);
+    expect(table.summary).toMatch(/^Rows 1–40 of 100 provided/);
+    expect(note(el)).toBe('Answers use data from 1 widget on this page. All invoices: 40 of 100 rows.');
+    expect(moreButton(el).hidden).toBe(false);
+    // The visible page query plus one chat chunk and one count; nothing is re-fetched for the next question.
+    const before = specs.length;
+    await el.ask('again');
+    expect(specs.length).toBe(before);
+
+    await el.fetchMore();
+    expect(el.pages).toBe(40);
+    expect(note(el)).toBe('Answers use data from 1 widget on this page. All invoices: 80 of 100 rows.');
+    await el.fetchMore();
+    expect(note(el)).toBe('Answers use data from 1 widget on this page.');
+    expect(moreButton(el).hidden).toBe(true);
+    await el.ask('all?');
+    const all = chat.mock.calls[2]![0].context[0]!;
+    expect(all.rows).toHaveLength(100);
+    expect(all.summary).toMatch(/^All 100 rows provided\./);
+  });
+
+  it('a small table is sent whole, with no fetch-more offer', async () => {
+    invoices(7);
+    await mount('dbx-invoice-list', { heading: 'Invoices', 'page-size': '2' });
+    const { client, chat } = chatClient();
+    const el = await mountChat(client);
+    await el.ask('q');
+    expect(chat.mock.calls[0]![0].context[0]!.rows).toHaveLength(7);
+    expect(moreButton(el).hidden).toBe(true);
+  });
+
+  it('falls back to the visible page when fetching the chat rows fails', async () => {
+    let fail = false;
+    invoices(100, { failRows: () => fail });
+    await mount('dbx-invoice-list', { heading: 'Invoices', 'page-size': '2' });
+    fail = true;
+    const { client, chat } = chatClient();
+    const el = await mountChat(client);
+    await el.ask('q');
+    const sent = chat.mock.calls[0]![0].context[0]!;
+    expect(sent.rows).toHaveLength(2);
+    expect(sent.summary).toMatch(/^Rows 1–2 shown/);
+  });
+
+  it('focusing the question box prefetches and shows the coverage', async () => {
+    invoices(100);
+    await mount('dbx-invoice-list', { heading: 'Invoices', 'page-size': '2' });
+    const { client } = chatClient();
+    const el = await mountChat(client);
+    shadow(el).querySelector('textarea')!.dispatchEvent(new FocusEvent('focus'));
+    await flush();
+    expect(note(el)).toBe('Answers use data from 1 widget on this page. Invoices: 40 of 100 rows.');
+  });
+
+  it('Clear goes back to 20 pages', async () => {
+    invoices(100);
+    await mount('dbx-invoice-list', { 'page-size': '2' });
+    const { client } = chatClient();
+    const el = await mountChat(client);
+    await el.fetchMore();
+    expect(el.pages).toBe(40);
+    el.clear();
+    expect(el.pages).toBe(20);
+  });
+});
+
+describe('<dbx-picker>', () => {
+  const customers = (n: number) =>
+    installFetch((spec) => {
+      const offset = spec.offset ?? 0;
+      const count = Math.max(0, Math.min(spec.limit ?? n, n - offset));
+      // Two customers share a name, to check they stay distinguishable.
+      return result([['customer_id', 'LONG'], ['customer_name', 'STRING']], Array.from({ length: count }, (_, k) => [offset + k + 1, offset + k < 2 ? 'Same Name' : `Customer ${String(offset + k).padStart(4, '0')}`]));
+    });
+
+  it('loads every option in chunks, sorted by label, and disambiguates duplicate labels', async () => {
+    const { specs } = customers(663);
+    const el = (await mount('dbx-picker', { heading: 'Customer', source: 'customers', 'value-column': 'customer_id', 'label-column': 'customer_name' })) as DbxPicker;
+    await flush();
+    expect(el.options).toHaveLength(663);
+    expect(specs[0]).toMatchObject({ source: 'customers', select: ['customer_id', 'customer_name'], orderBy: [{ column: 'customer_name', dir: 'asc' }, { column: 'customer_id', dir: 'asc' }], offset: 0 });
+    expect(specs.map((s) => s.offset)).toEqual([0, 500]);
+    expect(el.options.slice(0, 2).map((o) => o.label)).toEqual(['Same Name (1)', 'Same Name (2)']);
+    expect(shadow(el).querySelectorAll('option')).toHaveLength(664);
+  });
+
+  it('search narrows the list; choosing sets value and emits dbx-change; the chat sees the selection', async () => {
+    customers(30);
+    const el = (await mount('dbx-picker', { heading: 'Customer', source: 'customers', 'value-column': 'customer_id', 'label-column': 'customer_name' })) as DbxPicker;
+    await flush();
+    const search = shadow(el).querySelector('input')!;
+    search.value = 'customer 0012';
+    search.dispatchEvent(new Event('input'));
+    const select = shadow(el).querySelector('select')!;
+    expect([...select.options].map((o) => o.textContent)).toEqual(['Choose…', 'Customer 0012']);
+    const changes: unknown[] = [];
+    el.addEventListener('dbx-change', (e) => changes.push((e as CustomEvent).detail));
+    select.value = '13';
+    select.dispatchEvent(new Event('change'));
+    expect(changes).toEqual([{ value: 13, label: 'Customer 0012' }]);
+    expect(el.value).toBe('13');
+    expect(el.snapshot()).toEqual({ widget: 'dbx-picker', title: 'Customer', summary: 'Selected: Customer 0012.', columns: [], rows: [] });
+  });
+
+  it('setting value selects without emitting or re-querying', async () => {
+    const { specs } = customers(5);
+    const el = (await mount('dbx-picker', { source: 'customers', 'value-column': 'customer_id', 'label-column': 'customer_name' })) as DbxPicker;
+    await flush();
+    const n = specs.length;
+    const changes: unknown[] = [];
+    el.addEventListener('dbx-change', (e) => changes.push(e));
+    el.value = '4';
+    await flush();
+    expect(shadow(el).querySelector('select')!.value).toBe('4');
+    expect(el.selected?.label).toBe('Customer 0003');
+    expect(changes).toEqual([]);
+    expect(specs.length).toBe(n);
+  });
+});

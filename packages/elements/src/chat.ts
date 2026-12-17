@@ -1,11 +1,13 @@
 import {
   appendTurns,
+  CHAT_PAGES,
   chatAvailability,
-  conversationBytes,
+  chatContext,
+  coverageNote,
   DbxError,
   getClient,
   isAbortError,
-  limitSnapshots,
+  type ChatData,
   type ChatResponse,
   type ChatTurn,
   type DbxClient,
@@ -39,14 +41,16 @@ textarea:focus-visible { outline: 2px solid var(--_accent); outline-offset: 1px;
 .btn.primary:hover:not(:disabled) { color: #fff; filter: brightness(1.08); }
 .foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--_muted); font-size: 12px; }
 .unavailable { color: var(--_muted); padding: 12px 4px; }
+.foot .btns { display: flex; gap: 6px; flex-shrink: 0; }
 `;
 
 /**
  * `<dbx-chat heading="Ask about this page" scope="#dashboard">`
  *
- * Lets the user ask questions about data the page's dbx widgets have already loaded. It sends the
- * widgets' snapshots (what they display) with the question; the proxy's /chat route never runs
- * queries, and asks for other data get a fixed reply. Widgets are found with
+ * Lets the user ask questions about data the page's dbx widgets have loaded. It sends what each
+ * widget displays with the question; paged tables send their first 20 pages of rows (fetched
+ * through the normal query route), and "Fetch 20 more pages" extends that. The proxy's /chat route
+ * never runs queries, and asks for other data get a fixed reply. Widgets are found with
  * `scope.querySelectorAll` (default: the whole document), so widgets inside other components'
  * shadow roots, and React widgets, are not included.
  */
@@ -77,6 +81,7 @@ export class DbxChat extends HTMLElementBase {
   readonly #cancel: HTMLButtonElement;
   readonly #clear: HTMLButtonElement;
   readonly #note: HTMLSpanElement;
+  readonly #more: HTMLButtonElement;
   readonly #form: HTMLFormElement;
   #history: ChatTurn[] = [];
   #pending: AbortController | undefined;
@@ -85,6 +90,10 @@ export class DbxChat extends HTMLElementBase {
   #available = false;
   /** Bumped by each availability check; a check that is no longer the latest drops its result. */
   #check = 0;
+  /** Pages each paged table sends; "Fetch more" adds CHAT_PAGES. */
+  #pages = CHAT_PAGES;
+  /** A "fetch more" or focus prefetch in flight. */
+  #fetching: AbortController | undefined;
 
   constructor() {
     super();
@@ -97,11 +106,16 @@ export class DbxChat extends HTMLElementBase {
     this.#send = h('button', { type: 'submit', class: 'btn primary', 'data-action': 'send' }, 'Ask');
     this.#cancel = h('button', { type: 'button', class: 'btn', 'data-action': 'cancel', hidden: true, onclick: () => this.#pending?.abort() }, 'Cancel');
     this.#clear = h('button', { type: 'button', class: 'btn', 'data-action': 'clear', onclick: () => this.clear() }, 'Clear');
-    this.#note = h('span', { class: 'note' });
+    this.#note = h('span', { class: 'note', part: 'note' });
+    this.#more = h('button', { type: 'button', class: 'btn', 'data-action': 'more', hidden: true, onclick: () => void this.fetchMore() }, `Fetch ${CHAT_PAGES} more pages`);
     this.#form = h('form', { part: 'form' }, this.#input, h('div', { class: 'actions' }, this.#send, this.#cancel));
     this.#form.addEventListener('submit', (e) => {
       e.preventDefault();
       void this.ask(this.#input.value);
+    });
+    // Warm the tables' chat data while the user types, and show what it covers.
+    this.#input.addEventListener('focus', () => {
+      if (!this.#pending && !this.#fetching) void this.#refreshCoverage();
     });
     this.#input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -121,6 +135,7 @@ export class DbxChat extends HTMLElementBase {
   disconnectedCallback(): void {
     this.#check++; // a check still in flight must not update a detached element
     this.#pending?.abort();
+    this.#fetching?.abort();
   }
 
   attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null): void {
@@ -132,6 +147,7 @@ export class DbxChat extends HTMLElementBase {
   /** The endpoint or client changed: the pending answer and the availability belong to the old one. */
   #targetChanged(): void {
     this.#pending?.abort();
+    this.#fetching?.abort();
     this.#available = false;
     this.#setBusy(Boolean(this.#pending));
     void this.#checkAvailability();
@@ -148,10 +164,18 @@ export class DbxChat extends HTMLElementBase {
     this.#pending?.abort();
     this.#history = [];
     this.#log.replaceChildren();
+    this.#fetching?.abort();
+    this.#pages = CHAT_PAGES;
+    this.#more.hidden = true;
   }
 
-  /** The snapshots the next question would send: every dbx widget under `scope` that is showing something. */
-  collectSnapshots(): WidgetSnapshot[] {
+  /** Pages each paged table currently sends (20, then +20 per "Fetch more"). */
+  get pages(): number {
+    return this.#pages;
+  }
+
+  /** The dbx widgets under `scope`. */
+  #widgets(): DbxElement[] {
     const selector = this.getAttribute('scope')?.trim();
     let scope: ParentNode = document;
     try {
@@ -159,14 +183,62 @@ export class DbxChat extends HTMLElementBase {
     } catch {
       // An invalid selector must not break the chat: fall back to the whole document.
     }
-    const out: WidgetSnapshot[] = [];
-    for (const el of scope.querySelectorAll('*')) {
-      if (el instanceof DbxElement) {
-        const snap = el.snapshot();
-        if (snap) out.push(snap);
-      }
+    return [...scope.querySelectorAll('*')].filter((el): el is DbxElement => el instanceof DbxElement);
+  }
+
+  /** What every dbx widget under `scope` is showing right now (the visible page only). */
+  collectSnapshots(): WidgetSnapshot[] {
+    return this.#widgets()
+      .map((el) => el.snapshot())
+      .filter((s): s is WidgetSnapshot => s !== null);
+  }
+
+  /**
+   * What the next question would send: each widget's chat data, where paged tables provide their
+   * first `pages` pages. A table whose fetch fails contributes its visible page instead.
+   */
+  async collectChatData(signal?: AbortSignal): Promise<ChatData[]> {
+    const pages = this.#pages;
+    const items = await Promise.all(
+      this.#widgets().map((el) =>
+        el.chatData(pages, signal).catch((err: unknown) => {
+          if (signal?.aborted || isAbortError(err)) throw err;
+          const snapshot = el.snapshot();
+          return snapshot ? { snapshot } : null;
+        }),
+      ),
+    );
+    return items.filter((d): d is ChatData => d !== null);
+  }
+
+  /** Give the chat 20 more pages of every table that has more rows. */
+  async fetchMore(): Promise<void> {
+    if (this.#pending || this.#fetching) return;
+    this.#pages += CHAT_PAGES;
+    await this.#refreshCoverage();
+  }
+
+  async #refreshCoverage(): Promise<void> {
+    const controller = new AbortController();
+    this.#fetching = controller;
+    this.#more.disabled = true;
+    this.#more.textContent = 'Fetching…';
+    try {
+      const items = await this.collectChatData(controller.signal);
+      if (!controller.signal.aborted) this.#showCoverage(chatContext(items, '', this.#history));
+    } catch {
+      // Aborted or failed: keep the previous note.
+    } finally {
+      if (this.#fetching === controller) this.#fetching = undefined;
+      this.#more.textContent = `Fetch ${CHAT_PAGES} more pages`;
+      this.#setBusy(Boolean(this.#pending));
     }
-    return out;
+  }
+
+  #showCoverage({ context, coverage }: ReturnType<typeof chatContext>): void {
+    const note = coverageNote(context.length, coverage);
+    this.#note.textContent = note.text;
+    this.#more.hidden = !note.canFetchMore;
   }
 
   /** Ask a question about the page. Resolves when answered (or failed); ignored while another is pending. */
@@ -176,15 +248,17 @@ export class DbxChat extends HTMLElementBase {
     const client = this.#client();
     if (!client.chat) return;
     const history = this.#history;
-    const context = limitSnapshots(this.collectSnapshots(), conversationBytes(q, history));
     const controller = new AbortController();
     const generation = this.#generation;
+    this.#fetching?.abort();
     this.#pending = controller;
     this.#input.value = '';
     this.#append('user', q);
     const pending = this.#append('assistant pending', 'Thinking');
     this.#setBusy(true);
     try {
+      const { context, coverage } = chatContext(await this.collectChatData(controller.signal), q, history);
+      this.#showCoverage({ context, coverage });
       const res: ChatResponse = await client.chat({ question: q, history, context }, { signal: controller.signal });
       pending.className = 'msg assistant';
       pending.textContent = res.answer;
@@ -200,7 +274,6 @@ export class DbxChat extends HTMLElementBase {
     } finally {
       this.#pending = undefined;
       this.#setBusy(false);
-      this.#note.textContent = this.#widgetNote(context.length);
     }
   }
 
@@ -224,17 +297,13 @@ export class DbxChat extends HTMLElementBase {
     const status = chatAvailability(health, Boolean(client.chat));
     this.#available = status.available;
     if (status.available) {
-      this.#body.replaceChildren(this.#log, this.#form, h('div', { class: 'foot' }, this.#note, this.#clear));
-      this.#note.textContent = this.#widgetNote(this.collectSnapshots().length);
+      this.#body.replaceChildren(this.#log, this.#form, h('div', { class: 'foot' }, this.#note, h('div', { class: 'btns' }, this.#more, this.#clear)));
+      this.#note.textContent = coverageNote(this.collectSnapshots().length, []).text;
     } else {
       const retry = status.retry ? h('button', { type: 'button', class: 'btn', 'data-action': 'retry', onclick: () => void this.#checkAvailability() }, 'Retry') : null;
       this.#body.replaceChildren(h('div', { class: 'unavailable', role: 'status', part: 'unavailable' }, status.message, retry ? ' ' : '', retry));
     }
     this.#setBusy(Boolean(this.#pending));
-  }
-
-  #widgetNote(n: number): string {
-    return `Answers use data from ${n} widget${n === 1 ? '' : 's'} on this page.`;
   }
 
   #append(kind: string, text: string): HTMLDivElement {
@@ -252,6 +321,7 @@ export class DbxChat extends HTMLElementBase {
     this.#send.disabled = off;
     this.#clear.disabled = busy;
     this.#cancel.hidden = !busy;
+    this.#more.disabled = busy || Boolean(this.#fetching);
   }
 
   #render(): void {
