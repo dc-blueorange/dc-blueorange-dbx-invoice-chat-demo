@@ -198,21 +198,28 @@ function latestFirst(cfg: ChartConfig): boolean {
   return cfg.type === 'line' && !cfg.orderBy?.length;
 }
 
-/**
- * For the chat: when a chart shows as many points as its limit, other categories may exist that it
- * doesn't show. Each point is still computed over all matching rows.
- */
-export function chartLimitNote(cfg: ChartConfig, points: number): string | undefined {
-  const limit = chartSpec(cfg).limit ?? DEFAULT_CHART_LIMIT;
-  if (points < limit) return undefined;
-  if (latestFirst(cfg)) return `Shows only the latest ${points} ${cfg.x} values; earlier ones are not shown.`;
-  if (cfg.agg && !cfg.orderBy?.length) return `Shows only the top ${points} by value; other categories are not shown, so the points do not add up to the overall total.`;
-  return `Shows only the first ${points} points; others are not shown.`;
+/** Points a chart shows: its `limit`, clamped to 1–500 (default 50). */
+export function chartLimit(cfg: ChartConfig): number {
+  const raw = cfg.limit ?? DEFAULT_CHART_LIMIT;
+  return Number.isFinite(raw) ? Math.min(MAX_CHART_LIMIT, Math.max(1, Math.trunc(raw))) : DEFAULT_CHART_LIMIT;
 }
 
+/**
+ * For the chat: when the chart's query returned more rows than it shows (`rows` is the result's row
+ * count; the query asks for one beyond the limit), other categories exist that it doesn't show. A
+ * chart with exactly `limit` categories shows them all. Each point is still computed over all matching rows.
+ */
+export function chartLimitNote(cfg: ChartConfig, rows: number): string | undefined {
+  const limit = chartLimit(cfg);
+  if (rows <= limit) return undefined;
+  if (latestFirst(cfg)) return `Shows only the latest ${limit} ${cfg.x} values; earlier ones are not shown.`;
+  if (cfg.agg && !cfg.orderBy?.length) return `Shows only the top ${limit} by value; other categories are not shown, so the points do not add up to the overall total.`;
+  return `Shows only the first ${limit} points; others are not shown.`;
+}
+
+/** The chart's query. It asks for one row beyond the limit, to tell whether more exist; chartPoints drops it. */
 export function chartSpec(cfg: ChartConfig): QuerySpec {
-  const raw = cfg.limit ?? DEFAULT_CHART_LIMIT;
-  const limit = Number.isFinite(raw) ? Math.min(MAX_CHART_LIMIT, Math.max(1, Math.trunc(raw))) : DEFAULT_CHART_LIMIT;
+  const limit = chartLimit(cfg) + 1;
   const filters = cfg.filters?.length ? { filters: cfg.filters } : {};
   if (cfg.agg) {
     if (cfg.agg !== 'count' && !cfg.y) throw new QueryValidationError(`chart: agg '${cfg.agg}' requires y`);
@@ -273,7 +280,9 @@ export function chartPoints(result: QueryResult, cfg: ChartConfig, opts: { local
   const xi = result.columns.findIndex((c) => c.name === cfg.x);
   const yName = cfg.agg ? CHART_ALIAS : cfg.y;
   const yi = result.columns.findIndex((c) => c.name === yName);
-  const rows = latestFirst(cfg) ? [...result.rows].reverse() : result.rows;
+  // The query fetched one row beyond the limit (to detect more): it isn't shown.
+  const shown = result.rows.slice(0, chartLimit(cfg));
+  const rows = latestFirst(cfg) ? shown.reverse() : shown;
   const xs = rows.map((row) => (xi < 0 ? null : (row[xi] ?? null)));
   const dated = xi >= 0 && isTemporalType(result.columns[xi]!.type) ? temporalLabels(xs, opts.locale) : null;
   return rows.map((row, i) => {

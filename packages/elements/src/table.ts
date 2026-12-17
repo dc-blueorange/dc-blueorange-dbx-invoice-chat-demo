@@ -181,7 +181,9 @@ export class DbxTable extends DbxElement {
     } catch (err) {
       signal?.throwIfAborted();
       if (isAbortError(err)) throw err;
-      return fallbackChatData(visible);
+      // Fall back to what is on screen now: the table may have paged or reloaded during the fetch.
+      const now = this.snapshot();
+      return now ? fallbackChatData(now) : null;
     }
     // The table paged, sorted or reloaded while fetching: the visible rows and page read above no
     // longer match the screen. Start again from what is shown now (nothing while it loads); after

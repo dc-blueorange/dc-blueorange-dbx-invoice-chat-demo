@@ -239,7 +239,7 @@ describe('<dbx-chart>', () => {
       groupBy: ['customer_name'],
       aggregates: [{ fn: 'sum', column: 'balance_due', as: CHART_ALIAS }],
       orderBy: [{ column: CHART_ALIAS, dir: 'desc' }],
-      limit: 10,
+      limit: 11,
     });
     const bars = shadow(el).querySelectorAll('path.bar');
     expect(bars).toHaveLength(3); // the NULL value draws no bar
@@ -264,7 +264,7 @@ describe('<dbx-chart>', () => {
   it('renders a line with a crosshair and breaks on nulls', async () => {
     const f = installFetch(() => result([['month', 'STRING'], ['amt', 'DOUBLE']], [['2026-03', 3], ['2026-02', null], ['2026-01', 1]]));
     const el = await mount('dbx-chart', { source: 's', type: 'line', x: 'month', y: 'amt' });
-    expect(f.specs[0]).toEqual({ source: 's', select: ['month', 'amt'], orderBy: [{ column: 'month', dir: 'desc' }], limit: 50 });
+    expect(f.specs[0]).toEqual({ source: 's', select: ['month', 'amt'], orderBy: [{ column: 'month', dir: 'desc' }], limit: 51 });
     expect(shadow(el).querySelectorAll('circle.dot')).toHaveLength(2);
     expect(shadow(el).querySelector('path.line')!.getAttribute('d')!.match(/M/g)).toHaveLength(2);
     shadow(el).querySelector('rect.hit[data-index="2"]')!.dispatchEvent(new Event('pointerenter'));
@@ -304,7 +304,7 @@ describe('<dbx-chart>', () => {
     const el = await mount('dbx-chart', { source: 's', x: 'customer_name', agg: 'count' });
     el.setAttribute('limit', '5');
     await flush();
-    expect(f.specs.at(-1)).toMatchObject({ limit: 5 });
+    expect(f.specs.at(-1)).toMatchObject({ limit: 6 });
   });
 });
 

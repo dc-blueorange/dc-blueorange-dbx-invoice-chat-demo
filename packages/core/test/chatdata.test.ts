@@ -16,6 +16,8 @@ import {
   type QueryResult,
   type QuerySpec,
   type Cell,
+  chartPoints,
+  chartSpec,
 } from '../src/index.js';
 
 /** A fake source of `total` rows [i] that honours limit/offset/filters and counts. */
@@ -245,9 +247,11 @@ describe('review fixes', () => {
 
   it('chartLimitNote says when a chart may not show every category', () => {
     const bar = { source: 'invoices', type: 'bar' as const, x: 'customer', y: 'balance_due', agg: 'sum' as const, limit: 10 };
+    // The second argument is the rows the query returned (it asks for limit + 1).
     expect(chartLimitNote(bar, 9)).toBeUndefined();
-    expect(chartLimitNote(bar, 10)).toMatch(/^Shows only the top 10 by value; .*do not add up to the overall total\.$/);
-    expect(chartLimitNote({ source: 'm', type: 'line', x: 'month', y: 'sales', limit: 24 }, 24)).toBe('Shows only the latest 24 month values; earlier ones are not shown.');
+    expect(chartLimitNote(bar, 10)).toBeUndefined(); // exactly 10 categories: all shown
+    expect(chartLimitNote(bar, 11)).toMatch(/^Shows only the top 10 by value; .*do not add up to the overall total\.$/);
+    expect(chartLimitNote({ source: 'm', type: 'line', x: 'month', y: 'sales', limit: 24 }, 25)).toBe('Shows only the latest 24 month values; earlier ones are not shown.');
   });
 
   it('the picker fetches one option past the cap so it can say options were left out', async () => {
@@ -471,5 +475,27 @@ describe('fifth review fixes', () => {
     const fetch = calls.find((c) => !c.aggregates && c.limit === 6)!;
     expect(fetch.orderBy!.map((o) => o.column)).toEqual(['id', 'ts', 'amt', 'name', 'day', 'ok', 'code']);
     expect(fetch.offset).toBeUndefined(); // columns were left out: one query
+  });
+});
+
+describe('seventh review fixes', () => {
+  const res = (rows: [string, number][]) => ({ columns: [{ name: 'x', type: 'STRING' }, { name: 'dbx_value', type: 'DECIMAL' }], rows, truncated: false });
+
+  it('a chart asks for one row beyond its limit and shows only the limit', () => {
+    const bar = { source: 's', type: 'bar' as const, x: 'x', y: 'v', agg: 'sum' as const, limit: 3 };
+    expect(chartSpec(bar).limit).toBe(4);
+    const pts = chartPoints(res([['a', 4], ['b', 3], ['c', 2], ['d', 1]]), bar);
+    expect(pts.map((p) => p.label)).toEqual(['a', 'b', 'c']);
+    expect(chartLimitNote(bar, 4)).toMatch(/^Shows only the top 3 by value/);
+    // Exactly the limit: every category is shown, so no note.
+    expect(chartPoints(res([['a', 4], ['b', 3], ['c', 2]]), bar)).toHaveLength(3);
+    expect(chartLimitNote(bar, 3)).toBeUndefined();
+  });
+
+  it('a latest-N line chart drops the oldest extra row, not the newest', () => {
+    const line = { source: 's', type: 'line' as const, x: 'x', y: 'v', agg: 'sum' as const, limit: 2 };
+    // Latest first from the query: 2026-03, 2026-02, then the extra 2026-01.
+    const pts = chartPoints(res([['2026-03', 3], ['2026-02', 2], ['2026-01', 1]]), line);
+    expect(pts.map((p) => p.label)).toEqual(['2026-02', '2026-03']);
   });
 });

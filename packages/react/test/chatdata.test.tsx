@@ -229,3 +229,46 @@ describe('sixth review fixes: picker', () => {
     await waitFor(() => expect(readSnapshots()).toEqual([{ widget: 'dbx-picker', title: 'Customer', summary: 'Selected: 6001 (not in the list).', columns: [], rows: [] }]));
   });
 });
+
+describe('seventh review fixes', () => {
+  it('a chat fetch that fails after the table paged falls back to the page on screen now', async () => {
+    const { client } = makeClient(100);
+    const plain = client.query;
+    let release!: () => void;
+    let gate: Promise<void> | null = null;
+    client.query = vi.fn(async (spec: QuerySpec, o?: { signal?: AbortSignal }) => {
+      if (gate && !spec.aggregates && (spec.limit ?? 0) > 3) {
+        await gate;
+        throw new Error('boom');
+      }
+      return plain(spec, o);
+    });
+    let collect!: (pages: number) => Promise<ChatData[]>;
+    function Collector() {
+      collect = useDbxChatData();
+      return null;
+    }
+    render(
+      <DbxProvider client={client}>
+        <Collector />
+        <DbxInvoiceList heading="Invoices" pageSize={2} />
+      </DbxProvider>,
+    );
+    await screen.findByText('INV-0');
+    gate = new Promise((r) => (release = () => r()));
+    const pending = collect(20);
+    // The screen's page query (a page plus one row) isn't held; the chat's row query is, then fails.
+    await act(async () => {
+      fireEvent.click(screen.getByText('Next ›'));
+    });
+    await screen.findByText('INV-2');
+    let items: ChatData[] = [];
+    await act(async () => {
+      release();
+      items = await pending;
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0]!.coverage?.failed).toBe(true);
+    expect(items[0]!.snapshot.rows.map((r) => r[0])).toEqual(['INV-2', 'INV-3']);
+  });
+});

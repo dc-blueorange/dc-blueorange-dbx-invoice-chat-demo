@@ -21,13 +21,15 @@ export class SnapshotRegistry {
   /** What a question would send: each provider's data, or the snapshot (also when a provider fails). */
   async collect(pages: number, signal?: AbortSignal): Promise<ChatData[]> {
     const items = await Promise.all(
-      [...this.#entries.values()].map(async ({ snapshot, provider }): Promise<ChatData | null> => {
+      [...this.#entries].map(async ([owner, { snapshot, provider }]): Promise<ChatData | null> => {
         if (!provider) return { snapshot };
         try {
           return await provider(pages, signal);
         } catch (err) {
           if (signal?.aborted || isAbortError(err)) throw err;
-          return fallbackChatData(snapshot);
+          // What the component shows now: it may have paged or reloaded (no entry) during the fetch.
+          const now = this.#entries.get(owner)?.snapshot;
+          return now ? fallbackChatData(now) : null;
         }
       }),
     );

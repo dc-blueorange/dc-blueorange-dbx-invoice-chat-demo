@@ -128,7 +128,7 @@ Every element accepts `endpoint`, `heading`, `theme` (`light`, `dark` or `auto`)
 |---|---|
 | `<dbx-table>` | `source`, `columns`, `filters`, `order-by` (`"col desc, other"`), `page-size`, `formats` (`"amount:currency,day:date"`) |
 | `<dbx-kpi>` | `source`, `agg` (default `count`), `column`, `filters`, `label`, `format` |
-| `<dbx-chart>` | `source`, `type` (`bar` or `line`), `x`, `y`, `agg`, `filters`, `order-by`, `limit` (1–500, default 50), `format`, `height`. Bars sort by value, largest first. Line charts without `order-by` show the latest `limit` x values, oldest on the left. |
+| `<dbx-chart>` | `source`, `type` (`bar` or `line`), `x`, `y`, `agg`, `filters`, `order-by`, `limit` (1–500, default 50), `format`, `height`. Bars sort by value, largest first. Line charts without `order-by` show the latest `limit` x values, oldest on the left. The query asks for one row beyond `limit`, so the chat is told a chart leaves categories out only when more really exist. |
 | `<dbx-invoice-list>` | `source`, `status`, `customer`, `filters`, `page-size`, `column-map` (JSON), `selected` |
 | `<dbx-invoice-detail>` | `invoice-id`, `source`, `lines-source`, `column-map`, `line-column-map`, `for` (the id of a `dbx-invoice-list` to follow) |
 | `<dbx-picker>` | `source`, `value-column` (required), `label-column`, `filters`, `placeholder`, `value`. Loads every option (up to 5,000, in chunks) sorted by label, with a search box. Choosing one sets `value` and emits `dbx-change` (`detail = { value, label }`); setting `value` selects without emitting. A `value` not among the loaded options (e.g. beyond the first 5,000) stays selected, listed as "<value> (not in the list)", and is what the chat is told. Properties `options`, `selected`. |

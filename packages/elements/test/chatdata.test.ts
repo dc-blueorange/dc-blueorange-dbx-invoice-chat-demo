@@ -369,3 +369,64 @@ describe('sixth review fixes', () => {
     expect([...select.options]).toHaveLength(6);
   });
 });
+
+describe('seventh review fixes', () => {
+  it('Clear resets the note: it described the old conversation\'s data', async () => {
+    invoices(100);
+    await mount('dbx-invoice-list', { heading: 'Invoices', 'page-size': '2' });
+    const { client } = chatClient();
+    const el = await mountChat(client);
+    await el.ask('q');
+    expect(note(el)).toBe('Answers use data from 1 widget on this page. Invoices: 40 of 100 rows.');
+    el.clear();
+    expect(note(el)).toBe('Answers use data from 1 widget on this page.');
+  });
+
+  it('a chat fetch that fails after the table paged falls back to the page on screen now', async () => {
+    let release!: () => void;
+    let gate: Promise<void> | null = null;
+    installFetch(async (spec: QuerySpec) => {
+      if (spec.aggregates) return result([['n', 'LONG']], [[100]]);
+      if (gate && (spec.limit ?? 0) > 3) {
+        await gate;
+        return { status: 500, body: { error: 'boom' } };
+      }
+      const offset = spec.offset ?? 0;
+      const n = Math.max(0, Math.min(spec.limit ?? 100, 100 - offset));
+      return result(
+        [['invoice_id', 'LONG'], ['invoice_number', 'STRING'], ['customer_name', 'STRING'], ['status', 'STRING']],
+        Array.from({ length: n }, (_, k) => [offset + k, `INV-${offset + k}`, 'Acme', 'Open']),
+      );
+    });
+    const list = await mount('dbx-invoice-list', { heading: 'Invoices', 'page-size': '2' });
+    gate = new Promise((r) => (release = () => r()));
+    const pending = list.chatData(20);
+    await flush();
+    gate = null;
+    shadow(list).querySelector<HTMLButtonElement>('[data-action="next"]')!.click();
+    await flush();
+    expect(list.snapshot()?.rows.map((r) => r[0])).toEqual(['INV-2', 'INV-3']);
+    gate = new Promise((r) => r()); // the held chat fetch now fails
+    release();
+    const d = (await pending)!;
+    expect(d.coverage?.failed).toBe(true);
+    expect(d.snapshot.rows.map((r) => r[0])).toEqual(['INV-2', 'INV-3']);
+  });
+
+  it('a chart with exactly its limit of categories is not described as partial', async () => {
+    const cats = (n: number) => result([['status', 'STRING'], ['dbx_value', 'DECIMAL']], Array.from({ length: n }, (_, i) => [`S${i}`, 10 - i]));
+    let n = 5;
+    installFetch((spec: QuerySpec) => {
+      const all = cats(n);
+      return { ...all, rows: all.rows.slice(0, spec.limit) };
+    });
+    const chart = await mount('dbx-chart', { heading: 'By status', source: 's', type: 'bar', x: 'status', y: 'amt', agg: 'sum', limit: '5' });
+    expect(chart.snapshot()?.rows).toHaveLength(5);
+    expect(chart.snapshot()?.summary).not.toContain('Shows only');
+    n = 7;
+    await chart.refresh();
+    await flush();
+    expect(chart.snapshot()?.rows).toHaveLength(5);
+    expect(chart.snapshot()?.summary).toContain('Shows only the top 5 by value');
+  });
+});

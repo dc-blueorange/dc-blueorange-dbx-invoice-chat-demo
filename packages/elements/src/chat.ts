@@ -168,6 +168,8 @@ export class DbxChat extends HTMLElementBase {
     this.#fetching?.abort();
     this.#pages = CHAT_PAGES;
     this.#more.hidden = true;
+    // The note described the data fetched for the old conversation (e.g. another customer's rows).
+    this.#note.textContent = coverageNote(this.collectSnapshots().length, []).text;
   }
 
   /** Pages each paged table currently sends (20, then +20 per "Fetch more"). */

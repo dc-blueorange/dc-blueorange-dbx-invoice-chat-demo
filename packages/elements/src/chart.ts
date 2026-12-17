@@ -68,6 +68,8 @@ export class DbxChart extends DbxElement {
 
   /** Last loaded points. */
   points: ChartPoint[] = [];
+  /** Rows the chart query returned (one beyond the limit means more categories exist than are shown). */
+  #rows = 0;
   private showTable = false;
   private resizeObserver: ResizeObserver | undefined;
   private lastWidth = 0;
@@ -117,6 +119,7 @@ export class DbxChart extends DbxElement {
     this.valueFormat();
     const result = await this.query(chartSpec(cfg), signal);
     this.points = chartPoints(result, cfg, { locale: this.attr('locale') ?? undefined });
+    this.#rows = result.rows.length;
     if (!this.points.length) {
       this.renderState('empty', 'No data');
       return;
@@ -136,7 +139,7 @@ export class DbxChart extends DbxElement {
         xLabel: humanize(cfg.x),
         yLabel: yLabelText,
         points: this.points.map((p) => ({ label: p.label, text: formatValue(p.value, fmt, fmtOpts) })),
-        limitNote: chartLimitNote(cfg, this.points.length),
+        limitNote: chartLimitNote(cfg, this.#rows),
       }),
     );
     const toggle = h(
