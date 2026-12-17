@@ -105,7 +105,7 @@ For custom views, use `useDbxQuery(spec)`, which returns `{ data, error, loading
 
 ## Customer page
 
-The demo pages share one stylesheet, [`examples/html/theme.css`](examples/html/theme.css) (the React example imports it too): deep plum and navy on white, light Mulish headings, square corners, outline stat boxes, uppercase tracked navigation with a yellow accent, and a matching dark mode. It themes the widgets only through their `--dbx-*` custom properties, including `--dbx-radius: 0px`, `--dbx-button-radius`, `--dbx-button-transform` and `--dbx-accent-ink`.
+The demo pages share one stylesheet, [`examples/html/theme.css`](examples/html/theme.css) (the React example imports it too): deep plum and navy on white, light Mulish headings, a photo header (a [Pexels](https://www.pexels.com/photo/14535115/) image under the Pexels license, with a motion blur added to the figure), square corners, outline stat boxes, uppercase tracked navigation with a yellow accent, and a matching dark mode. It themes the widgets only through their `--dbx-*` custom properties, including `--dbx-radius: 0px`, `--dbx-button-radius`, `--dbx-button-transform` and `--dbx-accent-ink`.
 
 [`examples/html/customer.html`](examples/html/customer.html) (and the React example's **Customer** view, `?view=customer`) shows one customer: pick one with `<dbx-picker>` (it loads all customers and searches them), and the page filters every widget by `customer_id`: their details, balances, aging and status charts, all of their invoices with the detail view, their payments, and a chat. The choice is kept in the URL (`?customer=831`). One customer has at most a few hundred invoices, so the chat sees all of them.
 
