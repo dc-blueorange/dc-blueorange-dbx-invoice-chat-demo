@@ -41,7 +41,7 @@ export const reactStyles = /* css */ `
 .dbx-root[aria-busy="true"] .dbx-content { opacity: .55; transition: opacity .15s; }
 .dbx-root .dbx-notice { margin-top: 8px; font-size: 12px; color: var(--_warn); }
 .dbx-root .dbx-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-.dbx-root .dbx-btn { font: inherit; font-size: 13px; color: inherit; background: var(--_surface); border: 1px solid var(--_border); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.dbx-root .dbx-btn { font: inherit; font-size: 13px; color: inherit; background: var(--_surface); border: 1px solid var(--_border); border-radius: var(--dbx-button-radius, 6px); padding: 4px 10px; cursor: pointer; text-transform: var(--dbx-button-transform, none); }
 .dbx-root .dbx-btn:hover:not(:disabled) { border-color: var(--_accent); color: var(--_accent); }
 .dbx-root .dbx-btn:disabled { opacity: .45; cursor: default; }
 .dbx-root .dbx-btn:focus-visible, .dbx-root th button:focus-visible, .dbx-root tr[tabindex]:focus-visible { outline: 2px solid var(--_accent); outline-offset: 1px; }
@@ -86,6 +86,7 @@ export const reactStyles = /* css */ `
 }
 .dbx-root .dbx-tip b { display: block; font-variant-numeric: tabular-nums; font-size: 13px; }
 .dbx-root .dbx-toolbar { position: absolute; top: 12px; right: 12px; }
+.dbx-root:has(.dbx-toolbar) .dbx-heading { padding-right: 84px; }
 .dbx-root .dbx-toolbar .dbx-btn { font-size: 12px; padding: 2px 8px; }
 /* invoice detail */
 .dbx-root .dbx-inv-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }

@@ -105,6 +105,8 @@ For custom views, use `useDbxQuery(spec)`, which returns `{ data, error, loading
 
 ## Customer page
 
+The demo pages share one stylesheet, [`examples/html/theme.css`](examples/html/theme.css) (the React example imports it too): Lexend, electric blue on white, pill buttons, rounded cards, and a matching dark mode. It themes the widgets only through their `--dbx-*` custom properties, including `--dbx-button-radius` and `--dbx-button-transform`.
+
 [`examples/html/customer.html`](examples/html/customer.html) (and the React example's **Customer** view, `?view=customer`) shows one customer: pick one with `<dbx-picker>` (it loads all customers and searches them), and the page filters every widget by `customer_id`: their details, balances, aging and status charts, all of their invoices with the detail view, their payments, and a chat. The choice is kept in the URL (`?customer=831`). One customer has at most a few hundred invoices, so the chat sees all of them.
 
 ```html

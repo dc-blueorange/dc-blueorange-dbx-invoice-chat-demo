@@ -59,6 +59,8 @@ export class DbxChart extends DbxElement {
     }
     .tip b { display: block; font-variant-numeric: tabular-nums; font-size: 13px; }
     .toolbar { position: absolute; top: 12px; right: 12px; }
+    /* Keep a long heading clear of the Table/Chart toggle (wider when buttons are uppercase). */
+    .heading { padding-right: 84px; }
     .toolbar .btn { font-size: 12px; padding: 2px 8px; }
   `;
 

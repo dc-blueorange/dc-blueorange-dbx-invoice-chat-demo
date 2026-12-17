@@ -1,17 +1,10 @@
-:root { color-scheme: light; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-body { margin: 0; background: #f4f5f7; color: #1d1f23; }
-main { max-width: 1280px; margin: 0 auto; padding: 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-header h1 { margin: 0 0 4px; font-size: 22px; }
-header p { margin: 0; color: #5b616b; font-size: 14px; }
-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-.kpis { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
-.two { grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); }
-.split { grid-template-columns: minmax(0, 1.9fr) minmax(320px, 1fr); align-items: start; }
-@media (max-width: 900px) { .split { grid-template-columns: minmax(0, 1fr); } }
-.filters { font-size: 14px; }
-.filters select { font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid #d0d4da; background: #fff; }
-.pages { display: flex; gap: 4px; margin: 6px 0; }
-.pages a { font-size: 13px; color: #5b616b; text-decoration: none; padding: 3px 10px; border-radius: 6px; }
-.pages a[aria-current="page"] { background: #eef2ff; color: #1f5eff; font-weight: 600; }
-.empty { color: #5b616b; background: #fff; border: 1px dashed #d0d4da; border-radius: 10px; padding: 28px; text-align: center; }
-@media (max-width: 600px) { main { padding: 16px; } .two { grid-template-columns: 1fr; } }
+/* The shared demo theme (fonts are linked from index.html). */
+@import '../../html/theme.css';
+
+/* Layout of the React views: every section in main is a grid. */
+main section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+main section.kpis { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+main section.two { grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); }
+main section.split { grid-template-columns: minmax(0, 1.9fr) minmax(320px, 1fr); align-items: start; }
+@media (max-width: 900px) { main section.split { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 600px) { main section.two { grid-template-columns: minmax(0, 1fr); } }

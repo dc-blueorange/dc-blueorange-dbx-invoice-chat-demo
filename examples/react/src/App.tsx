@@ -27,9 +27,11 @@ export function App() {
     setView(next);
   };
   return (
-    <main>
-      <header>
-        <h1>{view === 'customer' ? 'Customer detail' : 'Receivables'}</h1>
+    <>
+      <header className="site-bar">
+        <a className="brand" href="?" onClick={go('receivables')}>
+          dbx<span>-widgets</span>
+        </a>
         <nav className="pages" aria-label="Pages">
           <a href="?" aria-current={view === 'receivables' ? 'page' : undefined} onClick={go('receivables')}>
             Receivables
@@ -38,10 +40,18 @@ export function App() {
             Customer
           </a>
         </nav>
-        <p>React components from <code>@dbx-widgets/react</code>, reading through the dbx-widgets proxy.</p>
       </header>
-      {view === 'customer' ? <CustomerView /> : <Receivables />}
-    </main>
+      <section className="hero">
+        <p className="eyebrow">
+          dbx-widgets · <strong>{view === 'customer' ? 'Customer' : 'Receivables'}</strong>
+        </p>
+        <h1>{view === 'customer' ? 'Customer detail' : 'Accounts receivable'}</h1>
+        <p className="lede">
+          React components from <code>@dbx-widgets/react</code>, reading through the dbx-widgets proxy.
+        </p>
+      </section>
+      <main>{view === 'customer' ? <CustomerView /> : <Receivables />}</main>
+    </>
   );
 }
 
@@ -65,7 +75,7 @@ function Receivables() {
       </section>
 
       <div className="filters">
-        <label>
+        <label className="field">
           Status{' '}
           <select value={status} onChange={(e) => { setStatus(e.target.value); setSelected(null); }}>
             {STATUSES.map((s) => <option key={s} value={s}>{s || 'All'}</option>)}
