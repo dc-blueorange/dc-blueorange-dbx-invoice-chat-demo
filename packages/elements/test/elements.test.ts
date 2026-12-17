@@ -1,6 +1,6 @@
 import { CHART_ALIAS, KPI_ALIAS } from '@dbx-widgets/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { configure, DbxChart, DbxInvoiceDetail, DbxInvoiceList, DbxKpi, DbxTable, ELEMENTS } from '../src/index.js';
+import { configure, DbxChart, DbxInvoiceDetail, DbxInvoiceList, DbxKpi, DbxPicker, DbxTable, ELEMENTS } from '../src/index.js';
 import { flush, installFetch, mount, result, shadow, text } from './helpers.js';
 
 afterEach(() => {
@@ -13,13 +13,14 @@ const never = () => new Promise<never>(() => {});
 const XSS = '<img src=x onerror="window.__pwned=1">';
 
 describe('registration', () => {
-  it('defines all five elements once', () => {
+  it('defines all seven elements once', () => {
     expect(customElements.get('dbx-table')).toBe(DbxTable);
     expect(customElements.get('dbx-kpi')).toBe(DbxKpi);
     expect(customElements.get('dbx-chart')).toBe(DbxChart);
     expect(customElements.get('dbx-invoice-list')).toBe(DbxInvoiceList);
     expect(customElements.get('dbx-invoice-detail')).toBe(DbxInvoiceDetail);
-    expect(Object.keys(ELEMENTS)).toHaveLength(5);
+    expect(customElements.get('dbx-picker')).toBe(DbxPicker);
+    expect(Object.keys(ELEMENTS)).toHaveLength(7);
   });
 
   it('re-importing does not throw', async () => {
@@ -238,7 +239,7 @@ describe('<dbx-chart>', () => {
       groupBy: ['customer_name'],
       aggregates: [{ fn: 'sum', column: 'balance_due', as: CHART_ALIAS }],
       orderBy: [{ column: CHART_ALIAS, dir: 'desc' }],
-      limit: 10,
+      limit: 11,
     });
     const bars = shadow(el).querySelectorAll('path.bar');
     expect(bars).toHaveLength(3); // the NULL value draws no bar
@@ -263,7 +264,7 @@ describe('<dbx-chart>', () => {
   it('renders a line with a crosshair and breaks on nulls', async () => {
     const f = installFetch(() => result([['month', 'STRING'], ['amt', 'DOUBLE']], [['2026-03', 3], ['2026-02', null], ['2026-01', 1]]));
     const el = await mount('dbx-chart', { source: 's', type: 'line', x: 'month', y: 'amt' });
-    expect(f.specs[0]).toEqual({ source: 's', select: ['month', 'amt'], orderBy: [{ column: 'month', dir: 'desc' }], limit: 50 });
+    expect(f.specs[0]).toEqual({ source: 's', select: ['month', 'amt'], orderBy: [{ column: 'month', dir: 'desc' }], limit: 51 });
     expect(shadow(el).querySelectorAll('circle.dot')).toHaveLength(2);
     expect(shadow(el).querySelector('path.line')!.getAttribute('d')!.match(/M/g)).toHaveLength(2);
     shadow(el).querySelector('rect.hit[data-index="2"]')!.dispatchEvent(new Event('pointerenter'));
@@ -303,7 +304,7 @@ describe('<dbx-chart>', () => {
     const el = await mount('dbx-chart', { source: 's', x: 'customer_name', agg: 'count' });
     el.setAttribute('limit', '5');
     await flush();
-    expect(f.specs.at(-1)).toMatchObject({ limit: 5 });
+    expect(f.specs.at(-1)).toMatchObject({ limit: 6 });
   });
 });
 

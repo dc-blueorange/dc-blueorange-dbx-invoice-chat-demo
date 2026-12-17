@@ -1,4 +1,4 @@
-import { getClient, isAbortError, type DbxClient, type QueryResult, type QuerySpec } from '@dbx-widgets/core';
+import { emptySnapshot, getClient, isAbortError, type ChatData, type DbxClient, type QueryResult, type QuerySpec, type WidgetSnapshot } from '@dbx-widgets/core';
 import { h } from './dom.js';
 import { baseStyles } from './styles.js';
 
@@ -23,6 +23,9 @@ export abstract class DbxElement extends HTMLElementBase {
   #controller: AbortController | undefined;
   #scheduled = false;
   #hasRendered = false;
+  #snapshot: WidgetSnapshot | null = null;
+  /** The load currently in flight, if any (cleared when it finishes, fails or is superseded). */
+  #loading: AbortController | undefined;
 
   static styles = '';
 
@@ -42,6 +45,7 @@ export abstract class DbxElement extends HTMLElementBase {
   }
 
   disconnectedCallback(): void {
+    this.#loading = undefined;
     this.#controller?.abort();
     this.#controller = undefined;
   }
@@ -75,6 +79,7 @@ export abstract class DbxElement extends HTMLElementBase {
     this.#controller?.abort();
     const controller = new AbortController();
     this.#controller = controller;
+    this.#loading = controller;
     const heading = this.headingText();
     this.headingEl.textContent = heading ?? '';
     this.headingEl.hidden = !heading;
@@ -92,6 +97,7 @@ export abstract class DbxElement extends HTMLElementBase {
       this.renderState('error', message);
       this.dispatchEvent(new CustomEvent('dbx-error', { detail: { error: err }, bubbles: true, composed: true }));
     } finally {
+      if (this.#loading === controller) this.#loading = undefined;
       if (this.#controller === controller) this.frame.setAttribute('aria-busy', 'false');
     }
   }
@@ -114,7 +120,34 @@ export abstract class DbxElement extends HTMLElementBase {
     return result;
   }
 
+  /**
+   * What this widget is showing right now, for `<dbx-chat>`: formatted values as the user sees them.
+   * Null while it has nothing to show (first load, a reload in progress, or an error). A widget showing an empty-state
+   * message reports that message with no rows, so stale data never outlives what is on screen.
+   */
+  snapshot(): WidgetSnapshot | null {
+    // While a reload is pending or running, what is on screen belongs to the previous page, sort or
+    // filters, so report nothing rather than old data under the new settings.
+    if (this.#scheduled || this.#loading) return null;
+    return this.#snapshot;
+  }
+
+  /**
+   * What this widget contributes to a chat question. By default its snapshot; paged tables override
+   * this to provide their first `pages` pages of rows instead of only the visible one.
+   */
+  async chatData(_pages: number, _signal?: AbortSignal): Promise<ChatData | null> {
+    const snapshot = this.snapshot();
+    return snapshot ? { snapshot } : null;
+  }
+
+  /** Subclasses call this after rendering data. */
+  protected setSnapshot(snapshot: WidgetSnapshot | null): void {
+    this.#snapshot = snapshot;
+  }
+
   protected renderState(kind: 'loading' | 'error' | 'empty', message: string): void {
+    this.#snapshot = kind === 'empty' ? emptySnapshot(this.localName, this.headingText() ?? undefined, message) : null;
     this.content.replaceChildren(h('div', { class: `state ${kind}`, part: `state ${kind}`, role: kind === 'error' ? 'alert' : null }, message));
   }
 

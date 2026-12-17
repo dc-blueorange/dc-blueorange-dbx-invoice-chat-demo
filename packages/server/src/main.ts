@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { ConfigError, describeConfig, loadConfig } from './config.js';
 import { EnvFileError, readEnvFile } from './envfile.js';
-import { createExecutor } from './executor.js';
+import { createDatabricksChatModel } from './chat.js';
+import { createDatabricksClient, createDatabricksExecutor, createMockExecutor } from './executor.js';
 
 let envFileNote: string | undefined;
 let config;
@@ -42,8 +43,11 @@ if (!dirs.some((d) => existsSync(join(d, 'dbx-widgets.js')))) {
   console.warn('[dbx-widgets] warning: dbx-widgets.js not found in static dirs; run `pnpm --filter @dbx-widgets/elements build` to serve the demo page.');
 }
 
-const executor = createExecutor(config);
-const app = createApp({ config, executor, staticDirs: dirs });
+// One Databricks client (and token cache) shared by the query executor and the chat model.
+const dbx = config.mode === 'databricks' ? createDatabricksClient(config) : undefined;
+const executor = dbx ? createDatabricksExecutor(config, dbx) : createMockExecutor(config);
+const chat = dbx && config.chat.enabled ? createDatabricksChatModel({ client: dbx, model: config.chat.model }) : undefined;
+const app = createApp({ config, executor, staticDirs: dirs, ...(chat ? { chat } : {}) });
 const server = app.listen(config.port, () => {
   const extra = envFileNote ? `\n  ${envFileNote}` : '';
   console.info(`[dbx-widgets] proxy listening on http://localhost:${config.port}\n  ${describeConfig(config)}${extra}\n  static: ${dirs.join(', ') || '(none)'}`);

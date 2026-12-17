@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Drop-in Web Components (<dbx-table>, <dbx-kpi>, <dbx-chart>, <dbx-invoice-list>, <dbx-invoice-detail>) that render Databricks data via the dbx-widgets proxy.",
+  "description": "Drop-in Web Components (<dbx-table>, <dbx-kpi>, <dbx-chart>, <dbx-invoice-list>, <dbx-invoice-detail>, <dbx-chat>) that render Databricks data via the dbx-widgets proxy, plus a chat that answers only from the data on the page.",
   "exports": {
     ".": "./src/index.ts"
   },

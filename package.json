@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "pnpm --filter @dbx-widgets/elements build && pnpm --filter @dbx-widgets/server dev",
     "dev:live": "DBX_ENV_FILE=\"${DBX_ENV_FILE:-invoice-chat/.env}\" pnpm dev",
+    "chat:eval": "DBX_ENV_FILE=\"${DBX_ENV_FILE:-invoice-chat/.env}\" pnpm --filter @dbx-widgets/server chat:eval",
     "dev:react": "pnpm --filter @dbx-widgets/example-react dev",
     "build": "pnpm -r build",
     "build:app": "pnpm --filter @dbx-widgets/elements build && node scripts/build-app.mjs",

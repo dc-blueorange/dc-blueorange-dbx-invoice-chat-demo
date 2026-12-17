@@ -65,3 +65,4 @@ export function renderTable(o: RenderTableOptions): HTMLDivElement {
   const table = h('table', { part: 'table' }, o.caption ? h('caption', { class: 'sr-only' }, o.caption) : null, h('thead', {}, headRow), body);
   return h('div', { class: 'scroll' }, table);
 }
+

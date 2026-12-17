@@ -1,4 +1,5 @@
 import { DbxError } from './errors.js';
+import type { ChatRequest, ChatResponse } from './chat.js';
 import type { HealthInfo, QueryResult, QuerySpec, SourceInfo } from './types.js';
 
 export const DEFAULT_ENDPOINT = '/api/dbx';
@@ -21,6 +22,8 @@ export interface DbxClient {
   query(spec: QuerySpec, opts?: RequestOptions): Promise<QueryResult>;
   sources(opts?: RequestOptions): Promise<SourceInfo[]>;
   health(opts?: RequestOptions): Promise<HealthInfo>;
+  /** Ask about data already on the page. Optional so custom clients written before chat still type-check. */
+  chat?(req: ChatRequest, opts?: RequestOptions): Promise<ChatResponse>;
 }
 
 interface GlobalConfig {
@@ -78,6 +81,13 @@ export function createClient(options: DbxClientOptions = {}): DbxClient {
       }),
     sources: (opts) => request<SourceInfo[]>('/sources', { method: 'GET', signal: opts?.signal }),
     health: (opts) => request<HealthInfo>('/health', { method: 'GET', signal: opts?.signal }),
+    chat: (req, opts) =>
+      request<ChatResponse>('/chat', {
+        method: 'POST',
+        body: JSON.stringify(req),
+        headers: { 'Content-Type': 'application/json' },
+        signal: opts?.signal,
+      }),
   };
 }
 

@@ -1,5 +1,16 @@
-import { QueryValidationError, validateQuerySpec, type HealthInfo, type SourceInfo } from '@dbx-widgets/core';
+import Anthropic from '@anthropic-ai/sdk';
+import {
+  ChatValidationError,
+  conversationBytes,
+  limitSnapshots,
+  QueryValidationError,
+  validateChatRequest,
+  validateQuerySpec,
+  type HealthInfo,
+  type SourceInfo,
+} from '@dbx-widgets/core';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { ChatTimeoutError, ChatUpstreamError, type ChatModel } from './chat.js';
 import type { ServerConfig } from './config.js';
 import { DatabricksError } from './databricks.js';
 import { createExecutor, type Executor } from './executor.js';
@@ -14,6 +25,20 @@ export interface AppOptions {
   /** Mount path for the API. */
   basePath?: string;
   logger?: Pick<Console, 'error' | 'warn' | 'info'>;
+  /**
+   * Answers questions about data already on the page. It is deliberately separate from the
+   * executor: the /chat route never receives the executor, so chat can never run a query.
+   */
+  chat?: ChatModel;
+  /** Overall deadline for one /chat call (default 90s). */
+  chatDeadlineMs?: number;
+}
+
+export const CHAT_DEADLINE_MS = 90_000;
+export const CHAT_BODY_LIMIT = '520kb';
+
+class ClientCancelled extends Error {
+  override readonly name = 'AbortError';
 }
 
 interface ApiError {
@@ -24,6 +49,16 @@ interface ApiError {
 
 /** Map an error to a client-safe response; details of upstream failures are logged, never returned. */
 export function toApiError(err: unknown): ApiError {
+  if (err instanceof ChatValidationError) return { status: 400, code: 'INVALID_CHAT_REQUEST', message: err.message };
+  if (err instanceof ChatTimeoutError) return { status: 504, code: 'TIMEOUT', message: 'The chat model took too long' };
+  if (err instanceof ClientCancelled || err instanceof Anthropic.APIUserAbortError) return { status: 499, code: 'CANCELLED', message: 'The request was cancelled' };
+  if (err instanceof Anthropic.APIConnectionTimeoutError) return { status: 504, code: 'TIMEOUT', message: 'The chat model took too long' };
+  if (err instanceof ChatUpstreamError) {
+    if (err.code === 'UPSTREAM_PERMISSION') return { status: 502, code: 'UPSTREAM_PERMISSION', message: 'The server is not permitted to use the chat model' };
+    if (err.code === 'CHAT_MODEL_NOT_FOUND') return { status: 502, code: 'CHAT_MODEL_NOT_FOUND', message: 'The configured chat model endpoint was not found' };
+    if (err.code === 'RATE_LIMITED') return { status: 429, code: 'RATE_LIMITED', message: 'The chat model is busy; try again shortly' };
+    return { status: 502, code: 'CHAT_UPSTREAM', message: 'The chat model could not be reached' };
+  }
   if (err instanceof QueryValidationError) return { status: 400, code: 'INVALID_QUERY', message: err.message };
   if (err instanceof MockQueryError) {
     return err.code === 'UNKNOWN_COLUMN'
@@ -95,10 +130,38 @@ export function createApp(opts: AppOptions): express.Express {
     }
     next();
   });
+  // /chat sits after CORS but before the router-wide 32kb parser: page snapshots need a larger body.
+  // It is built from the chat model only — never the executor — so it cannot run queries.
+  api.post('/chat', express.json({ limit: CHAT_BODY_LIMIT, type: 'application/json' }), async (req, res) => {
+    const request = validateChatRequest(req.body);
+    if (!opts.chat) {
+      res.status(503).json({ error: 'Chat is not available on this server', code: 'CHAT_UNAVAILABLE' });
+      return;
+    }
+    request.context = limitSnapshots(request.context, conversationBytes(request.question, request.history));
+    const closed = new AbortController();
+    res.on('close', () => {
+      if (!res.writableFinished) closed.abort();
+    });
+    const deadline = AbortSignal.timeout(opts.chatDeadlineMs ?? CHAT_DEADLINE_MS);
+    try {
+      res.json(await opts.chat.answer(request, { signal: AbortSignal.any([closed.signal, deadline]) }));
+    } catch (err) {
+      if (deadline.aborted && !closed.signal.aborted) throw new ChatTimeoutError('Chat deadline exceeded', { cause: err });
+      if (closed.signal.aborted) throw new ClientCancelled('Client went away');
+      throw err;
+    }
+  });
+
   api.use(express.json({ limit: '32kb', type: 'application/json' }));
 
   api.get('/health', (_req, res) => {
-    const body: HealthInfo = { ok: true, mode: executor.mode, sources: [...config.sources.keys()] };
+    const body: HealthInfo = {
+      ok: true,
+      mode: executor.mode,
+      sources: [...config.sources.keys()],
+      chat: opts.chat ? { available: true } : { available: false, ...(config.chat?.reason ? { reason: config.chat.reason } : {}) },
+    };
     res.json(body);
   });
 
@@ -128,7 +191,12 @@ export function createApp(opts: AppOptions): express.Express {
 
   api.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
     const apiErr = toApiError(err);
-    if (apiErr.status >= 500) log.error(`[dbx-widgets] ${req.method} ${req.originalUrl} failed:`, err);
+    if (apiErr.code === 'TIMEOUT' && err instanceof ChatTimeoutError) log.warn(`[dbx-widgets] ${req.method} ${req.originalUrl}: chat deadline exceeded`);
+    // Chat upstream errors wrap SDK errors whose text can quote the workspace host: log the code and status only.
+    else if (err instanceof ChatUpstreamError) {
+      const status = (err.cause as { status?: number } | undefined)?.status;
+      log.error(`[dbx-widgets] ${req.method} ${req.originalUrl} failed: ${err.code}${status ? ` (HTTP ${status})` : ''}`);
+    } else if (apiErr.status >= 500) log.error(`[dbx-widgets] ${req.method} ${req.originalUrl} failed:`, err);
     if (!res.headersSent) res.status(apiErr.status).json({ error: apiErr.message, code: apiErr.code });
   });
 

@@ -30,7 +30,12 @@ describe('API routes (mock mode)', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     expect(res.headers.get('x-powered-by')).toBeNull();
-    expect(await res.json()).toEqual({ ok: true, mode: 'mock', sources: ['invoices', 'invoice_lines', 'customers', 'payments', 'ar_aging', 'monthly_sales'] });
+    expect(await res.json()).toEqual({
+      ok: true,
+      mode: 'mock',
+      sources: ['invoices', 'invoice_lines', 'customers', 'payments', 'ar_aging', 'monthly_sales'],
+      chat: { available: false, reason: 'mock' },
+    });
   });
 
   it('GET /sources hides fully-qualified names unless DBX_EXPOSE_FQN', async () => {

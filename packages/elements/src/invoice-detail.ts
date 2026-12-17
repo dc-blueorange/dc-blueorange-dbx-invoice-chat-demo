@@ -1,6 +1,7 @@
 import {
   formatValue,
   invoiceColumns,
+  invoiceSnapshot,
   invoiceDetailSpecs,
   invoiceDetailView,
   invoiceFormats,
@@ -12,6 +13,7 @@ import {
   type QueryResult,
   type Scalar,
   type ValueFormat,
+  tableCells,
 } from '@dbx-widgets/core';
 import { COMMON_ATTRIBUTES, DbxElement } from './base.js';
 import { h } from './dom.js';
@@ -102,6 +104,15 @@ export class DbxInvoiceDetail extends DbxElement {
     const fmt = (col: string) => formatValue(inv[col] ?? null, formats[col] ?? 'auto', this.formatOptions);
     const field = (label: string, col: string) => (col in inv ? [h('div', {}, h('dt', {}, label), h('dd', { 'data-field': col }, fmt(col)))] : []);
     const status = inv[c.status];
+    const fieldText: [string, string][] = [
+      ['Invoice', String(inv[c.number] ?? inv[c.id] ?? id)],
+      ...(status !== undefined && status !== null ? [['Status', String(status)] as [string, string]] : []),
+      ...([['Customer', c.customer], ['Invoice date', c.date], ['Due date', c.due], ['Total', c.amount], ['Balance due', c.balance]] as const)
+        .filter(([, col]) => col in inv)
+        .map(([label, col]) => [label, fmt(col)] as [string, string]),
+    ];
+    const lineCells = tableCells({ columns: view.lines.columns, rows: view.lines.rows, formats, labels: invoiceLineLabels(l), hidden: new Set([l.line]), ...this.formatOptions });
+    this.setSnapshot(invoiceSnapshot({ title: this.attr('heading') ?? `Invoice ${fieldText[0]![1]}`, fields: fieldText, lineColumns: lineCells.columns, lines: lineCells.rows }));
 
     this.show(
       h(

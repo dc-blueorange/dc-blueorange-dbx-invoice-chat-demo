@@ -1,4 +1,7 @@
 import {
+  chatRowCount,
+  fallbackChatData,
+  visiblePageBeyondChatRows,
   DEFAULT_PAGE_SIZE,
   INITIAL_TABLE_STATE,
   nextSort,
@@ -7,14 +10,21 @@ import {
   parseIntAttr,
   parseList,
   parseOrderBy,
+  tableSnapshot,
   tableSpec,
   tableView,
+  humanize,
+  isAbortError,
   type ColumnInfo,
   type Scalar,
   type TableConfig,
   type TableState,
   type TableView,
   type ValueFormat,
+  tableCells,
+  tableChatData,
+  TableRowCache,
+  type ChatData,
 } from '@dbx-widgets/core';
 import { COMMON_ATTRIBUTES, DbxElement } from './base.js';
 import { h } from './dom.js';
@@ -35,6 +45,11 @@ export class DbxTable extends DbxElement {
 
   protected state: TableState = { ...INITIAL_TABLE_STATE };
   protected lastView: TableView | undefined;
+  readonly #chatRows = new TableRowCache();
+  /** Client the chat rows were fetched with; a different one (new `client` or `endpoint`) refetches. */
+  #chatClient: unknown;
+  /** Set while the pager or a sort header reloads: the data is unchanged, so the chat rows stay cached. */
+  #navigating = false;
 
   protected override onAttributeChange(name: string): void {
     if (CONFIG_ATTRIBUTES.has(name)) this.state = { ...INITIAL_TABLE_STATE };
@@ -90,6 +105,10 @@ export class DbxTable extends DbxElement {
   protected async load(signal: AbortSignal): Promise<void> {
     const cfg = this.tableConfig();
     const formats = this.formats();
+    // A reload other than paging or sorting (refresh(), new filters or endpoint) may change the data:
+    // the chat refetches. New filters or sort start a new cache anyway; paging keeps it.
+    if (!this.#navigating) this.#chatRows.reset();
+    this.#navigating = false;
     const result = await this.query(tableSpec(cfg, this.state), signal);
     const view = tableView(result, cfg, this.state);
     this.lastView = view;
@@ -108,6 +127,7 @@ export class DbxTable extends DbxElement {
       sort: this.state.sort ?? cfg.orderBy?.[0] ?? null,
       onSort: (column) => {
         this.state = { sort: nextSort(this.state.sort, column), page: 0 };
+        this.#navigating = true;
         void this.refresh();
       },
       onRowClick: (row, i) => this.onRowClick(row, i),
@@ -115,15 +135,83 @@ export class DbxTable extends DbxElement {
       renderCell: (c, v) => this.renderCell(c, v),
       caption: this.attr('heading') ?? this.attr('source'),
     });
+    const labels = this.labels();
+    const cells = tableCells({ columns: view.columns, rows: view.rows, formats, labels, hidden: this.hiddenColumns(cfg), ...this.formatOptions });
+    this.setSnapshot(
+      tableSnapshot({
+        widget: this.localName,
+        title: this.attr('heading'),
+        columns: cells.columns,
+        rows: cells.rows,
+        page: view.page,
+        pageSize: cfg.pageSize ?? DEFAULT_PAGE_SIZE,
+        hasMore: view.hasMore,
+        sort: this.state.sort ?? cfg.orderBy?.[0] ?? null,
+        filters: cfg.filters,
+        label: (col) => labels?.[col] ?? humanize(col),
+      }),
+    );
     const nodes: Node[] = [view.empty ? h('div', { class: 'state empty', part: 'state empty' }, 'No more rows') : table];
     if (view.hasPrev || view.hasMore) nodes.push(this.renderPager(view));
     if (view.truncated) nodes.push(h('div', { class: 'notice', role: 'note' }, 'Results were truncated at the server row limit.'));
     this.show(...nodes);
   }
 
+  /**
+   * For the chat: the first `pages` pages of rows (same filters and sort as on screen), not only the
+   * visible page. Falls back to the visible snapshot while nothing is shown or if fetching fails.
+   */
+  override async chatData(pages: number, signal?: AbortSignal): Promise<ChatData | null> {
+    const visible = this.snapshot();
+    if (!visible || !this.lastView || !visible.rows.length) return visible ? { snapshot: visible } : null;
+    const cfg = this.tableConfig();
+    // The page and sort the visible rows belong to: paging during the fetch must not pair them with another page.
+    const state = this.state;
+    // Paged far past the row cap: send what is on screen rather than rows the user isn't looking at.
+    if (visiblePageBeyondChatRows(state.page, cfg.pageSize)) return { snapshot: visible };
+    const sort = state.sort ?? cfg.orderBy?.[0] ?? null;
+    const client = this.getClientInstance();
+    if (client !== this.#chatClient) {
+      this.#chatClient = client;
+      this.#chatRows.reset();
+    }
+    let got;
+    try {
+      got = await this.#chatRows.get((spec, o) => client.query(spec, o), cfg, state.sort, chatRowCount(pages, cfg.pageSize, state.page), signal);
+    } catch (err) {
+      signal?.throwIfAborted();
+      if (isAbortError(err)) throw err;
+      // Fall back to what is on screen now: the table may have paged or reloaded during the fetch.
+      const now = this.snapshot();
+      return now ? fallbackChatData(now) : null;
+    }
+    // The table paged, sorted or reloaded while fetching: the visible rows and page read above no
+    // longer match the screen. Start again from what is shown now (nothing while it loads); after
+    // paging, the rows just fetched are still cached.
+    if (this.state !== state || this.snapshot() !== visible) return this.chatData(pages, signal);
+    const labels = this.labels();
+    const cells = tableCells({ columns: got.columns, rows: got.rows, formats: this.formats(), labels, hidden: this.hiddenColumns(cfg), ...this.formatOptions });
+    return tableChatData({
+      visibleRows: visible.rows,
+      widget: this.localName,
+      title: this.attr('heading'),
+      columns: cells.columns,
+      rows: cells.rows,
+      total: got.total,
+      hasMore: got.hasMore,
+      ...(got.capped ? { capped: true } : {}),
+      page: state.page,
+      pageSize: cfg.pageSize ?? DEFAULT_PAGE_SIZE,
+      sort,
+      filters: cfg.filters,
+      label: (col) => labels?.[col] ?? humanize(col),
+    });
+  }
+
   private renderPager(view: TableView): HTMLElement {
     const go = (page: number) => {
       this.state = { ...this.state, page };
+      this.#navigating = true;
       void this.refresh();
     };
     return h(

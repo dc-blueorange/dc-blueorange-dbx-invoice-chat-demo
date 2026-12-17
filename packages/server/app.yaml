@@ -7,6 +7,7 @@
 #   - CAN RUN on the Genie space (to look up its warehouse)
 #   - CAN USE on that SQL warehouse
 #   - SELECT on the tables and views below (dbx_demos.invoices.*)
+#   - CAN QUERY on the chat model's serving endpoint (DBX_CHAT_MODEL), if chat is on
 # Databricks Apps injects DATABRICKS_HOST, DATABRICKS_CLIENT_ID,
 # DATABRICKS_CLIENT_SECRET and DATABRICKS_APP_PORT; the server reads all four.
 command: ['node', 'server.mjs']
@@ -23,6 +24,15 @@ env:
     value: 'dbx_demos'
   - name: DBX_SCHEMA
     value: 'invoices'
+  # Chat about on-page data: a Claude model served by the workspace. Add its serving
+  # endpoint as an app resource with key "chat-model" (CAN QUERY), then either keep the
+  # default name below or read it from the resource:
+  - name: DBX_CHAT_MODEL
+    value: 'databricks-claude-sonnet-5-5'
+  # - name: DBX_CHAT_MODEL
+  #   valueFrom: chat-model
+  # - name: DBX_CHAT        # turn chat off
+  #   value: 'false'
   # Point a logical source at a different table or view:
   # - name: DBX_SOURCE_INVOICES
   #   value: 'finance.ar.v_invoice_detail'

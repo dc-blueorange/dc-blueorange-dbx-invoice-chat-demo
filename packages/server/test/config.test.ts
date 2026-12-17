@@ -149,3 +149,26 @@ describe('loadConfig hardening', () => {
     expect(loadConfig({ DBX_ALLOWED_HOSTS: 'Widgets.Example.com, localhost:8000' }).allowedHosts).toEqual(['widgets.example.com', 'localhost:8000']);
   });
 });
+
+describe('chat config', () => {
+  const DBX = { DATABRICKS_HOST: 'https://example.test', DATABRICKS_TOKEN: 't', DATABRICKS_WAREHOUSE_ID: 'wh' };
+
+  it('is on in databricks mode with the default model', () => {
+    const c = loadConfig(DBX);
+    expect(c.chat).toEqual({ enabled: true, model: 'databricks-claude-sonnet-5-5' });
+    expect(describeConfig(c)).toContain('chat: databricks-claude-sonnet-5-5');
+  });
+
+  it('is off in mock mode, and with DBX_CHAT=off', () => {
+    expect(loadConfig({}).chat).toEqual({ enabled: false, model: 'databricks-claude-sonnet-5-5', reason: 'mock' });
+    const off = loadConfig({ ...DBX, DBX_CHAT: 'off' });
+    expect(off.chat).toEqual({ enabled: false, model: 'databricks-claude-sonnet-5-5', reason: 'disabled' });
+    expect(describeConfig(off)).toContain('chat: off (disabled)');
+  });
+
+  it('takes DBX_CHAT_MODEL and validates it', () => {
+    expect(loadConfig({ ...DBX, DBX_CHAT_MODEL: 'databricks-claude-opus-5-5' }).chat.model).toBe('databricks-claude-opus-5-5');
+    expect(() => loadConfig({ ...DBX, DBX_CHAT_MODEL: '../etc/passwd' })).toThrow(ConfigError);
+    expect(() => loadConfig({ ...DBX, DBX_CHAT: 'maybe' })).toThrow(ConfigError);
+  });
+});

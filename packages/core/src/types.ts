@@ -65,4 +65,6 @@ export interface HealthInfo {
   ok: boolean;
   mode: 'databricks' | 'mock';
   sources: string[];
+  /** Whether the chat endpoint can answer. Absent on servers without chat support. */
+  chat?: { available: boolean; reason?: 'mock' | 'disabled' };
 }

@@ -143,23 +143,23 @@ describe('chart', () => {
       groupBy: ['customer_name'],
       aggregates: [{ fn: 'sum', column: 'balance_due', as: CHART_ALIAS }],
       orderBy: [{ column: CHART_ALIAS, dir: 'desc' }],
-      limit: 10,
+      limit: 11, // one beyond the limit, to tell whether more categories exist
     });
     expect(() => validateQuerySpec(bar)).not.toThrow();
 
     const line = chartSpec({ source: 's', type: 'line', x: 'month', y: 'amt', agg: 'sum' });
     expect(line.orderBy).toEqual([{ column: 'month', dir: 'desc' }]); // latest N periods
-    expect(line.limit).toBe(50);
+    expect(line.limit).toBe(51);
     expect(chartSpec({ source: 's', type: 'line', x: 'm', y: 'v', orderBy: [{ column: 'm', dir: 'asc' }] }).orderBy).toEqual([{ column: 'm', dir: 'asc' }]);
-    expect(chartSpec({ source: 's', type: 'bar', x: 'c', y: 'v', limit: 0 }).limit).toBe(1);
-    expect(chartSpec({ source: 's', type: 'bar', x: 'c', y: 'v', limit: 9999 }).limit).toBe(500);
+    expect(chartSpec({ source: 's', type: 'bar', x: 'c', y: 'v', limit: 0 }).limit).toBe(2);
+    expect(chartSpec({ source: 's', type: 'bar', x: 'c', y: 'v', limit: 9999 }).limit).toBe(501);
 
     // orderBy on the y column is rewritten to the aggregate alias
     const sorted = chartSpec({ source: 's', type: 'bar', x: 'c', y: 'amt', agg: 'sum', orderBy: [{ column: 'amt', dir: 'asc' }] });
     expect(sorted.orderBy).toEqual([{ column: CHART_ALIAS, dir: 'asc' }]);
 
     expect(chartSpec({ source: 's', type: 'bar', x: 'c', agg: 'count' }).aggregates).toEqual([{ fn: 'count', as: CHART_ALIAS }]);
-    expect(chartSpec({ source: 's', type: 'bar', x: 'c', y: 'v' })).toEqual({ source: 's', select: ['c', 'v'], limit: 50 });
+    expect(chartSpec({ source: 's', type: 'bar', x: 'c', y: 'v' })).toEqual({ source: 's', select: ['c', 'v'], limit: 51 });
     expect(() => chartSpec({ source: 's', type: 'bar', x: 'c' })).toThrow(/y is required/);
     expect(() => chartSpec({ source: 's', type: 'bar', x: 'c', agg: 'sum' })).toThrow(/requires y/);
   });
