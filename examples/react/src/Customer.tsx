@@ -39,9 +39,9 @@ export function CustomerView() {
       <section>
         {/* Tables send the rows they have loaded (at least 1,000, then "Fetch more rows"); one customer fits whole. */}
         {/* key: a new customer starts a new conversation (earlier answers were about another one). */}
-        {/* A local demo of metered use: each question uses a wish; buying more is free and fake. */}
+        {/* A local demo of metered use: each answered question uses a wish; buying more is free and fake. */}
         <WishMeter wishes={wishes.wishes} />
-        <DbxChat key={customer || 'none'} heading="Ask about this customer" onBeforeAsk={wishes.use} />
+        <DbxChat key={customer || 'none'} heading="Ask about this customer" onBeforeAsk={wishes.canAsk} onAnswer={wishes.spend} />
       </section>
       <OutOfWishes open={wishes.asking} onBuy={wishes.buy} onDismiss={wishes.dismiss} />
     </>

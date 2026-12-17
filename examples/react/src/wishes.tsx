@@ -15,9 +15,10 @@ function load(): number {
 }
 
 /**
- * A local demo of metered chat use: each question uses a wish. With none left, `use()` returns false
- * (the chat holds the question back) and opens the "out of wishes" pop-up; buying adds three more.
- * Kept in this browser only. No real payment happens.
+ * A local demo of metered chat use: each answered question uses a wish (`spend`, from `onAnswer`);
+ * a failed or cancelled one doesn't. With none left, `canAsk()` returns false (the chat holds the
+ * question back) and opens the "out of wishes" pop-up; buying adds three more. Kept in this browser
+ * only. No real payment happens.
  */
 export function useWishes() {
   const [wishes, setWishes] = useState(load);
@@ -32,14 +33,14 @@ export function useWishes() {
   // Read through a ref so the callback stays stable and sees the latest count.
   const current = useRef(wishes);
   current.current = wishes;
-  const use = useCallback((): boolean => {
-    if (current.current > 0) {
-      current.current -= 1;
-      setWishes(current.current);
-      return true;
-    }
+  const canAsk = useCallback((): boolean => {
+    if (current.current > 0) return true;
     setAsking(true);
     return false;
+  }, []);
+  const spend = useCallback(() => {
+    current.current = Math.max(0, current.current - 1);
+    setWishes(current.current);
   }, []);
   const buy = useCallback(() => {
     current.current += PACK;
@@ -47,7 +48,7 @@ export function useWishes() {
     setAsking(false);
   }, []);
   const dismiss = useCallback(() => setAsking(false), []);
-  return { wishes, use, asking, buy, dismiss };
+  return { wishes, canAsk, spend, asking, buy, dismiss };
 }
 
 export function WishMeter({ wishes }: { wishes: number }) {
