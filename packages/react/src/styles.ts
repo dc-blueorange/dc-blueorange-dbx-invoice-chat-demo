@@ -102,7 +102,7 @@ export const reactStyles = /* css */ `
 .dbx-root .dbx-chat-log { display: flex; flex-direction: column; gap: 8px; max-height: var(--dbx-chat-height, 360px); overflow-y: auto; }
 .dbx-root .dbx-chat-log:empty { display: none; }
 .dbx-root .dbx-msg { padding: 8px 10px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 92%; }
-.dbx-root .dbx-msg.dbx-user { align-self: flex-end; background: var(--_accent); color: #fff; }
+.dbx-root .dbx-msg.dbx-user { align-self: flex-end; background: var(--_accent); color: var(--dbx-accent-ink, #fff); }
 .dbx-root .dbx-msg.dbx-assistant { align-self: flex-start; background: var(--_subtle); border: 1px solid var(--_border); }
 .dbx-root .dbx-msg.dbx-note { align-self: center; color: var(--_muted); font-size: 12px; background: none; padding: 2px 4px; }
 .dbx-root .dbx-msg.dbx-error { align-self: flex-start; color: var(--_bad); font-size: 13px; background: none; padding: 2px 0; }
@@ -115,8 +115,8 @@ export const reactStyles = /* css */ `
 }
 .dbx-root .dbx-chat-form textarea:focus-visible { outline: 2px solid var(--_accent); outline-offset: 1px; }
 .dbx-root .dbx-chat-actions { display: flex; gap: 6px; }
-.dbx-root .dbx-btn.dbx-primary { background: var(--_accent); color: #fff; border-color: var(--_accent); }
-.dbx-root .dbx-btn.dbx-primary:hover:not(:disabled) { color: #fff; filter: brightness(1.08); }
+.dbx-root .dbx-btn.dbx-primary { background: var(--_accent); color: var(--dbx-accent-ink, #fff); border-color: var(--_accent); }
+.dbx-root .dbx-btn.dbx-primary:hover:not(:disabled) { color: var(--dbx-accent-ink, #fff); filter: brightness(1.08); }
 .dbx-root .dbx-chat-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--_muted); font-size: 12px; }
 .dbx-root .dbx-unavailable { color: var(--_muted); padding: 12px 4px; }
 .dbx-root .dbx-chat-btns { display: flex; gap: 6px; flex-shrink: 0; }

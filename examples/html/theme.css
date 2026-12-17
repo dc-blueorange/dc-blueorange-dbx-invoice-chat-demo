@@ -66,8 +66,13 @@
     --dbx-good: #3fbf62;
     --dbx-warning: #e0a53a;
     --dbx-critical: #f07167;
+    /* Text on the blue (your chat questions, the Ask button): near-black, as white is only 3.3:1 here. */
+    --dbx-accent-ink: #14151a;
     color-scheme: dark;
   }
+  /* The widgets say they are light unless told otherwise: make their scrollbars, select lists and
+     text fields dark too. */
+  dbx-kpi, dbx-chart, dbx-table, dbx-invoice-list, dbx-invoice-detail, dbx-picker, dbx-chat, :root .dbx-root { color-scheme: dark; }
 }
 
 * { box-sizing: border-box; }

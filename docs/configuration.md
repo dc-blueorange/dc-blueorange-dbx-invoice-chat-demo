@@ -138,7 +138,7 @@ Every element accepts `endpoint`, `heading`, `theme` (`light`, `dark` or `auto`)
 
 **Events:** `dbx-load`, `dbx-error`, `dbx-row-click`, `dbx-invoice-select` (with `detail = { invoiceId, invoice }`), `dbx-change` (picker, `detail = { value, label }`) and `dbx-chat-answer` (with `detail = { question, response }`).
 
-**Theming:** set CSS custom properties on the element or on an ancestor: `--dbx-accent`, `--dbx-series-1`, `--dbx-surface`, `--dbx-subtle`, `--dbx-text`, `--dbx-muted`, `--dbx-border`, `--dbx-grid`, `--dbx-radius`, `--dbx-button-radius` (default `6px`; `999px` for pill buttons), `--dbx-button-transform` (e.g. `uppercase`), `--dbx-font`, `--dbx-good`, `--dbx-warning`, `--dbx-critical` and `--dbx-table-max-height`.
+**Theming:** set CSS custom properties on the element or on an ancestor: `--dbx-accent`, `--dbx-accent-ink` (text on the accent colour, default `#fff`), `--dbx-series-1`, `--dbx-surface`, `--dbx-subtle`, `--dbx-text`, `--dbx-muted`, `--dbx-border`, `--dbx-grid`, `--dbx-radius`, `--dbx-button-radius` (default `6px`; `999px` for pill buttons), `--dbx-button-transform` (e.g. `uppercase`), `--dbx-font`, `--dbx-good`, `--dbx-warning`, `--dbx-critical` and `--dbx-table-max-height`.
 
 The React components take the same options as props. Wrap them in `<DbxProvider endpoint="/api/dbx">`. Differences from the element attributes:
 
