@@ -12,14 +12,18 @@
     header { background: #fff; border-bottom: 1px solid var(--line); padding: 16px 28px; display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
     header h1 { font-size: 18px; margin: 0; }
     header p { margin: 0; color: var(--muted); font-size: 13px; }
+    nav.pages { display: flex; gap: 4px; }
+    nav.pages a { font-size: 13px; color: var(--muted); text-decoration: none; padding: 3px 10px; border-radius: 6px; }
+    nav.pages a[aria-current="page"] { background: #eef2ff; color: #1f5eff; font-weight: 600; }
     #mode { margin-left: auto; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: #eef2ff; color: #1f5eff; }
     #mode.mock { background: #fff4e0; color: #9a6200; }
-    main { max-width: 1280px; margin: 0 auto; padding: 24px 28px 48px; display: grid; gap: 16px; }
+    main { max-width: 1280px; margin: 0 auto; padding: 24px 28px 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
     .row { display: grid; gap: 16px; }
     .kpis { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
-    .two { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+    .two { grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); }
     .split { grid-template-columns: minmax(0, 1.9fr) minmax(320px, 1fr); align-items: start; }
-    @media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+    @media (max-width: 900px) { .split { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 600px) { header, main { padding-left: 16px; padding-right: 16px; } }
     h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 16px 0 0; }
     details { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
     summary { cursor: pointer; font-weight: 600; font-size: 14px; }
@@ -31,6 +35,10 @@
 <body>
   <header>
     <h1>Accounts receivable</h1>
+    <nav class="pages" aria-label="Pages">
+      <a href="index.html" aria-current="page">Receivables</a>
+      <a href="customer.html">Customer</a>
+    </nav>
     <p>Every panel below is a drop-in <code>&lt;dbx-*&gt;</code> element querying Databricks through the dbx-widgets proxy.</p>
     <span id="mode">checking…</span>
   </header>
@@ -69,7 +77,8 @@
       order-by="payment_date desc" page-size="8" formats="amount:currency,invoice_id:text"></dbx-table>
 
     <h2>Ask about this page</h2>
-    <!-- Answers come only from what the widgets above are showing; the chat never runs a query. -->
+    <!-- Answers use the widgets' data: KPIs and charts cover every row; each table sends its first 20 pages
+         (more with "Fetch 20 more pages"), fetched through /query. The /chat route itself never runs a query. -->
     <dbx-chat heading="Ask about this page" scope="main"></dbx-chat>
 
     <details>
@@ -91,9 +100,11 @@
       <p>The proxy maps <code>source="invoices"</code> to a Unity Catalog table or view using env vars
         (default <code>dbx_demos.invoices.v_invoice_detail</code>; override with <code>DBX_CATALOG</code>, <code>DBX_SCHEMA</code>,
         <code>DBX_SOURCE_INVOICES</code>, …). The browser never sees credentials or SQL.</p>
-      <p><code>&lt;dbx-chat&gt;</code> sends the rows the widgets are showing to the proxy's <code>/chat</code> route, which asks a
-        Databricks-hosted Claude model. It cannot run queries: questions that need other data get
-        "I can only use the data provided on the page".</p>
+      <p><code>&lt;dbx-chat&gt;</code> sends the widgets' data to the proxy's <code>/chat</code> route, which asks a
+        Databricks-hosted Claude model. KPIs and charts are computed over every row; each table sends its
+        first 20 pages, not just the one on screen, and "Fetch 20 more pages" adds more. Those rows are fetched
+        through the same <code>/query</code> route the widgets use. The model itself cannot run queries:
+        questions that need other data get "I can only use the data provided on the page".</p>
     </details>
   </main>
 

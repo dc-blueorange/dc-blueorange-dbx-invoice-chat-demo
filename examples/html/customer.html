@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="data:," />
+  <title>Customer detail · dbx-widgets</title>
+  <style>
+    :root { --ink: #191919; --muted: #666; --bg: #f4f5f7; --line: #e3e6ea; --accent: #1f5eff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+    header { background: #fff; border-bottom: 1px solid var(--line); padding: 16px 28px; display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+    header h1 { font-size: 18px; margin: 0; }
+    header p { margin: 0; color: var(--muted); font-size: 13px; }
+    nav.pages { display: flex; gap: 4px; }
+    nav.pages a { font-size: 13px; color: var(--muted); text-decoration: none; padding: 3px 10px; border-radius: 6px; }
+    nav.pages a[aria-current="page"] { background: #eef2ff; color: var(--accent); font-weight: 600; }
+    #mode { margin-left: auto; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: #eef2ff; color: #1f5eff; }
+    #mode.mock { background: #fff4e0; color: #9a6200; }
+    main { max-width: 1280px; margin: 0 auto; padding: 24px 28px 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    .row { display: grid; gap: 16px; }
+    .kpis { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+    .two { grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); }
+    .split { grid-template-columns: minmax(0, 1.9fr) minmax(320px, 1fr); align-items: start; }
+    @media (max-width: 900px) { .split { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 600px) { header, main { padding-left: 16px; padding-right: 16px; } }
+    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 16px 0 0; }
+    #empty { color: var(--muted); background: #fff; border: 1px dashed var(--line); border-radius: 10px; padding: 28px; text-align: center; }
+    #customer-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  </style>
+  <script src="/dbx-widgets.js" data-endpoint="/api/dbx" defer></script>
+</head>
+<body>
+  <header>
+    <h1>Customer detail</h1>
+    <nav class="pages" aria-label="Pages">
+      <a href="index.html">Receivables</a>
+      <a href="customer.html" aria-current="page">Customer</a>
+    </nav>
+    <p>Everything below is filtered to one customer (ship-to <code>customer_id</code>).</p>
+    <span id="mode">checking…</span>
+  </header>
+
+  <main>
+    <!-- Loads every customer (in chunks under the server row cap) and lets you search them. -->
+    <dbx-picker id="customer" heading="Customer" source="customers"
+      value-column="customer_id" label-column="customer_name" placeholder="Choose a customer…"></dbx-picker>
+
+    <div id="empty" role="status">Choose a customer to see their invoices, payments and balances.</div>
+    <div id="customer-view" hidden></div>
+
+    <h2>Ask about this customer</h2>
+    <!-- Tables send all of their rows (up to 20 pages at first, then "Fetch 20 more pages"). One customer has at most a few hundred invoices, so the chat sees all of them. -->
+    <dbx-chat heading="Ask about this customer" scope="main"></dbx-chat>
+  </main>
+
+  <!--
+    The customer's widgets. Nothing here is created until a customer is chosen, so the first query of
+    each widget is already filtered: data-filters holds the widget's own filters, and the page adds
+    {"column":"customer_id","op":"=","value":<id>} to them.
+  -->
+  <template id="customer-template">
+    <dbx-table heading="Customer details" source="customers" page-size="1"
+      columns="customer_name,sales_territory,payment_terms_days,credit_limit" formats="credit_limit:currency"
+      data-filters="[]"></dbx-table>
+
+    <section class="row kpis" aria-label="Key figures">
+      <dbx-kpi source="invoices" agg="sum" column="balance_due" label="Open balance" format="currency"
+        data-filters='[{"column":"balance_due","op":">","value":0}]'></dbx-kpi>
+      <dbx-kpi source="invoices" agg="sum" column="balance_due" label="Overdue balance" format="currency"
+        data-filters='[{"column":"status","op":"=","value":"Overdue"}]'></dbx-kpi>
+      <dbx-kpi source="invoices" agg="count" label="Invoices" data-filters="[]"></dbx-kpi>
+      <dbx-kpi source="invoices" agg="sum" column="total_amount" label="Total invoiced" format="currency" data-filters="[]"></dbx-kpi>
+    </section>
+
+    <section class="row two" aria-label="Charts">
+      <dbx-chart heading="Open balance by aging bucket" source="invoices" type="bar"
+        x="aging_bucket" y="balance_due" agg="sum" format="currency"
+        data-filters='[{"column":"balance_due","op":">","value":0}]'></dbx-chart>
+      <dbx-chart heading="Invoiced by status" source="invoices" type="bar"
+        x="status" y="total_amount" agg="sum" format="currency" data-filters="[]"></dbx-chart>
+    </section>
+
+    <h2>Invoices</h2>
+    <section class="row split">
+      <dbx-invoice-list id="customer-invoices" heading="Invoices" page-size="12" data-filters="[]"></dbx-invoice-list>
+      <dbx-invoice-detail for="customer-invoices" heading="Invoice detail"></dbx-invoice-detail>
+    </section>
+
+    <h2>Payments</h2>
+    <dbx-table heading="Payments" source="payments"
+      columns="payment_date,payment_reference,invoice_id,payment_method,amount"
+      order-by="payment_date desc" page-size="10" formats="amount:currency,invoice_id:text" data-filters="[]"></dbx-table>
+  </template>
+
+  <script>
+    const picker = document.getElementById('customer');
+    const view = document.getElementById('customer-view');
+    const empty = document.getElementById('empty');
+    const template = document.getElementById('customer-template');
+
+    function withCustomer(base, id) {
+      return JSON.stringify([...JSON.parse(base || '[]'), { column: 'customer_id', op: '=', value: id }]);
+    }
+
+    function show(id) {
+      const chosen = id !== '' && id !== null && id !== undefined;
+      empty.hidden = chosen;
+      view.hidden = !chosen;
+      if (!chosen) {
+        view.replaceChildren(); // removing the widgets also takes them out of the chat
+        return;
+      }
+      const value = Number.isNaN(Number(id)) ? id : Number(id);
+      if (!view.childElementCount) {
+        // First customer: set the filters before the widgets connect, so they never query unfiltered.
+        const content = template.content.cloneNode(true);
+        content.querySelectorAll('[data-filters]').forEach((el) => el.setAttribute('filters', withCustomer(el.dataset.filters, value)));
+        view.append(content);
+      } else {
+        view.querySelectorAll('[data-filters]').forEach((el) => el.setAttribute('filters', withCustomer(el.dataset.filters, value)));
+        // The selected invoice belonged to the previous customer.
+        view.querySelector('dbx-invoice-list')?.removeAttribute('selected');
+        view.querySelector('dbx-invoice-detail')?.removeAttribute('invoice-id');
+      }
+    }
+
+    // ?customer=<id> makes the page linkable and survives a reload.
+    const initial = new URLSearchParams(location.search).get('customer') ?? '';
+    if (initial) picker.setAttribute('value', initial);
+    show(initial);
+
+    picker.addEventListener('dbx-change', (e) => {
+      const id = e.detail.value === null ? '' : String(e.detail.value);
+      const url = new URL(location.href);
+      if (id) url.searchParams.set('customer', id);
+      else url.searchParams.delete('customer');
+      history.replaceState(null, '', url);
+      show(id);
+    });
+
+    fetch('/api/dbx/health').then((r) => r.json()).then((h) => {
+      const el = document.getElementById('mode');
+      el.textContent = h.mode === 'mock' ? 'Mock data' : 'Live · Databricks';
+      el.className = h.mode;
+    }).catch(() => { document.getElementById('mode').textContent = 'Proxy unreachable'; });
+  </script>
+</body>
+</html>
