@@ -264,7 +264,6 @@ export class DbxTable extends DbxElement {
       rows: cells.rows,
       total: got.total,
       hasMore: got.hasMore,
-      ...(got.capped ? { capped: true } : {}),
       loaded: list.view.rows.length,
       ...(inView ? { inView } : {}),
       sort: effectiveSort(cfg, list.state),
@@ -299,7 +298,7 @@ export class DbxTable extends DbxElement {
     list.more.hidden = !list.view.hasMore;
     list.more.disabled = loading;
     // Everything fit in the first batch: nothing to say.
-    list.footer.hidden = !error && !loading && !list.view.hasMore && !list.view.capped && !list.view.limited && list.view.rows.length <= batchSize(list.cfg);
+    list.footer.hidden = !error && !loading && !list.view.hasMore && !list.view.limited && list.view.rows.length <= batchSize(list.cfg);
   }
 
   /** Load the next batch when the end of the list comes within PRELOAD_MARGIN of view. */
@@ -311,7 +310,7 @@ export class DbxTable extends DbxElement {
       (entries) => {
         if (entries.some((e) => e.isIntersecting) && this.#list === list) void this.loadMore();
       },
-      { root: list.scroll, rootMargin: `0px 0px ${PRELOAD_MARGIN} 0px` },
+      { root: observerRoot(list.scroll), rootMargin: `0px 0px ${PRELOAD_MARGIN} 0px` },
     );
     observer.observe(list.sentinel);
     this.#observer = observer;
@@ -332,5 +331,18 @@ export class DbxTable extends DbxElement {
   #stopLoadingMore(): void {
     this.#more?.abort();
     this.#more = undefined;
+  }
+}
+
+/**
+ * The scroll area when its height is limited (it scrolls once full), else the viewport: an area
+ * that grows with its rows (`--dbx-table-max-height: none`) would always show its end and load
+ * every row; against the viewport, rows load as the page scrolls instead.
+ */
+function observerRoot(scroll: HTMLElement): HTMLElement | null {
+  try {
+    return getComputedStyle(scroll).maxHeight === 'none' ? null : scroll;
+  } catch {
+    return scroll;
   }
 }

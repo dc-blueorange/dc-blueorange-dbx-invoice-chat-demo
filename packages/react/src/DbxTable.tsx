@@ -157,7 +157,7 @@ export function ListTable({ config, formats, labels, hidden, wrap, emptyMessage 
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) loadMore();
       },
-      { root, rootMargin: `0px 0px ${PRELOAD_MARGIN} 0px` },
+      { root: observerRoot(root), rootMargin: `0px 0px ${PRELOAD_MARGIN} 0px` },
     );
     observer.observe(target);
     return () => observer.disconnect();
@@ -199,7 +199,6 @@ export function ListTable({ config, formats, labels, hidden, wrap, emptyMessage 
         rows: all.rows,
         total: got.total,
         hasMore: got.hasMore,
-        ...(got.capped ? { capped: true } : {}),
         loaded: shown.rows.length,
         ...(visible ? { inView: visible } : {}),
         sort,
@@ -211,7 +210,7 @@ export function ListTable({ config, formats, labels, hidden, wrap, emptyMessage 
     const selectedIndex = isSelected ? view.rows.findIndex((r) => isSelected(r, view.columns)) : -1;
     const status = list.moreError ? `Couldn't load more rows: ${list.moreError}` : listStatus(view, list.more);
     // Everything fit in the first batch: nothing to say.
-    const quiet = !list.moreError && !list.more && !view.hasMore && !view.capped && !view.limited && view.rows.length <= batchSize(config);
+    const quiet = !list.moreError && !list.more && !view.hasMore && !view.limited && view.rows.length <= batchSize(config);
     body = (
       <>
         <DataTable
@@ -292,4 +291,17 @@ export function DbxTable({ source, columns, filters, orderBy, pageSize, formats,
       onRowClick={onRowClick}
     />
   );
+}
+
+/**
+ * The scroll area when its height is limited (it scrolls once full), else the viewport: an area
+ * that grows with its rows (`--dbx-table-max-height: none`) would always show its end and load
+ * every row; against the viewport, rows load as the page scrolls instead.
+ */
+function observerRoot(scroll: HTMLElement): HTMLElement | null {
+  try {
+    return getComputedStyle(scroll).maxHeight === 'none' ? null : scroll;
+  } catch {
+    return scroll;
+  }
 }

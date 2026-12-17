@@ -192,6 +192,37 @@ describe('DbxTable', () => {
     await screen.findByText('INV-4');
     expect(bodyRows(container)).toHaveLength(5);
     expect(observers.filter((o) => o.live)).toHaveLength(0);
+    expect(live[0]!.options!.root).toBe(container.querySelector('.dbx-scroll'));
+    cleanup();
+
+    // A scroll area with no height limit grows with its rows: watch against the viewport instead.
+    const real = window.getComputedStyle;
+    const spy = vi.spyOn(window, 'getComputedStyle').mockImplementation((e, p) => (e instanceof HTMLElement && e.classList.contains('dbx-scroll') ? ({ maxHeight: 'none' } as CSSStyleDeclaration) : real(e, p)));
+    try {
+      render(<DbxTable source="invoices" pageSize={2} />);
+      await screen.findByText('INV-0');
+      expect(observers.filter((o) => o.live).at(-1)!.options!.root).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('keeps loading a table it cannot sort totally in chunks, past the server row limit', async () => {
+    // A MAP column can't be a tie-breaker; the server returns at most 2 rows per query.
+    const f = installFetch((spec) => {
+      if (spec.aggregates) return result([['n', 'LONG']], [[9]]);
+      const off = spec.offset ?? 0;
+      const want = Math.min(spec.limit ?? 9, Math.max(0, 9 - off));
+      return result([['a', 'INT'], ['m', 'MAP<STRING,STRING>']], Array.from({ length: Math.min(2, want) }, (_, i) => [off + i, null]), want > 2);
+    });
+    const { container } = render(<DbxTable source="s" pageSize={3} />);
+    await screen.findByText(/Showing 3 of 9 rows/);
+    await act(async () => {
+      screen.getByText('Load more').click();
+    });
+    await waitFor(() => expect(bodyRows(container)).toHaveLength(6));
+    expect(Array.from(bodyRows(container), (r) => r.querySelector('td')!.textContent)).toEqual(['0', '1', '2', '3', '4', '5']);
+    expect(rowSpecs(f.specs).map((x) => x.offset)).toEqual([0, 2, 4, 6]);
   });
 
   it('a failed batch keeps the rows shown and offers a retry', async () => {
@@ -220,17 +251,10 @@ describe('DbxTable', () => {
     await waitFor(() => expect(bodyRows(container)).toHaveLength(2));
   });
 
-  it('shows empty, server-row-limit, error and config-error states', async () => {
+  it('shows empty, error and config-error states', async () => {
     installFetch(() => result([['a', 'INT']], []));
     render(<DbxTable source="s" />);
     await screen.findByText('No data');
-    cleanup();
-
-    // A column that can't be sorted: one query from the top, which the server's row limit cuts short.
-    installFetch((spec) => (spec.aggregates ? result([['n', 'LONG']], [[9_000]]) : result([['a', 'INT'], ['m', 'MAP<STRING,STRING>']], [[1, null]], spec.limit !== 1)));
-    render(<DbxTable source="s" />);
-    await screen.findByText(/Showing 1 of 9,000 rows\. The server row limit stopped the list/);
-    expect(screen.queryByText('Load more')).toBeNull();
     cleanup();
 
     installFetch(() => ({ status: 404, body: { error: "Unknown source 'x'", code: 'UNKNOWN_SOURCE' } }));

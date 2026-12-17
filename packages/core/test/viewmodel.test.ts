@@ -106,14 +106,11 @@ describe('table', () => {
   it('derives the list view and its footer', () => {
     const cols = [{ name: 'a', type: 'INT' }];
     const v = tableView({ columns: cols, rows: [[1], [2]], total: 1234, hasMore: true });
-    expect(v).toMatchObject({ hasMore: true, capped: false, limited: false, total: 1234 });
+    expect(v).toMatchObject({ hasMore: true, limited: false, total: 1234 });
     expect(listStatus(v, false)).toBe('Showing 2 of 1,234 rows');
     expect(listStatus(v, true)).toBe('Showing 2 of 1,234 rows · Loading…');
     const all = tableView({ columns: cols, rows: [[1]], total: 1, hasMore: false });
     expect(listStatus(all, false)).toBe('Showing 1 row');
-    const capped = tableView({ columns: cols, rows: [[1], [2]], total: 5000, hasMore: true, capped: true });
-    expect(capped).toMatchObject({ hasMore: false, capped: true });
-    expect(listStatus(capped, false)).toMatch(/^Showing 2 of 5,000 rows\. The server row limit stopped the list/);
     const rows = Array.from({ length: MAX_LIST_ROWS }, (_, i) => [i]);
     const limited = tableView({ columns: cols, rows, total: 70000, hasMore: true });
     expect(limited).toMatchObject({ hasMore: false, limited: true });

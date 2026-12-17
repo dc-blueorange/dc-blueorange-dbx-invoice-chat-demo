@@ -139,28 +139,24 @@ export interface TableView {
   total: number | null;
   /** Scrolling further can load more rows. */
   hasMore: boolean;
-  /** The server's row limit stopped loading (more rows exist but can't be fetched this way). */
-  capped: boolean;
   /** The list reached MAX_LIST_ROWS with more rows left. */
   limited: boolean;
 }
 
 /** A list view from the rows fetched so far (`TableRows` from `TableRowCache`). */
-export function tableView(got: { columns: ColumnInfo[]; rows: Scalar[][]; total: number | null; hasMore: boolean; capped?: boolean }): TableView {
+export function tableView(got: { columns: ColumnInfo[]; rows: Scalar[][]; total: number | null; hasMore: boolean }): TableView {
   const limited = got.hasMore && got.rows.length >= MAX_LIST_ROWS;
-  const capped = !!got.capped;
-  return { columns: got.columns, rows: got.rows, total: got.total, hasMore: got.hasMore && !limited && !capped, capped, limited };
+  return { columns: got.columns, rows: got.rows, total: got.total, hasMore: got.hasMore && !limited, limited };
 }
 
 /** The footer under a list: how many rows are shown, and why loading stopped if it did. */
 export function listStatus(view: TableView, loading: boolean): string {
   const n = view.rows.length;
   const fmt = (x: number) => x.toLocaleString('en-US');
-  const of = view.total !== null && (view.hasMore || view.capped || view.limited) ? ` of ${fmt(view.total)}` : '';
+  const of = view.total !== null && (view.hasMore || view.limited) ? ` of ${fmt(view.total)}` : '';
   let text = `Showing ${fmt(n)}${of} row${n === 1 && !of ? '' : 's'}`;
   if (loading) text += ' · Loading…';
   else if (view.limited) text += `. The list stops at ${fmt(MAX_LIST_ROWS)} rows; filter or sort to see others.`;
-  else if (view.capped) text += '. The server row limit stopped the list; filter or sort to see others.';
   return text;
 }
 

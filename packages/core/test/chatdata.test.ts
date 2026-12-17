@@ -324,7 +324,7 @@ describe('second review fixes', () => {
       return { columns: [{ name: 'id', type: 'LONG' }, { name: 'attrs', type: 'MAP<STRING,STRING>' }, { name: 'v', type: 'VARIANT' }], rows: [[1, null, null]].slice(0, spec.limit), truncated: false };
     };
     await new TableRowCache().get(query, { source: 't', columns: ['id', 'attrs', 'v'] }, null, 5);
-    // The rows query (not the one-row probe); a column left out means a single query (fifth review).
+    // The rows query (not the one-row probe).
     const fetch = calls.find((c) => !c.aggregates && c.limit === 6)!;
     expect(fetch.orderBy).toEqual([{ column: 'id', dir: 'asc' }]);
   });
@@ -461,34 +461,81 @@ describe('fifth review fixes', () => {
     return { query, fetches: () => calls.filter((c) => !c.aggregates && c.limit !== 1) };
   }
 
-  it('fetches a table it cannot sort totally in one query from the top, never in chunks', async () => {
-    const { query, fetches } = unsortable(5_000);
+  it('fetches a table it cannot sort totally in appended chunks, past the server row limit', async () => {
+    const { query, fetches } = unsortable(5_000, 300);
     const cache = new TableRowCache();
-    const first = await cache.get(query, { source: 't' }, null, 600);
-    expect(first.rows).toHaveLength(600);
+    const first = await cache.get(query, { source: 't' }, null, 50);
+    expect(first.rows).toHaveLength(50);
     expect(first.hasMore).toBe(true);
-    expect(fetches()).toEqual([{ source: 't', orderBy: [{ column: 'id', dir: 'asc' }], limit: 601 }]);
-    // Fetching more refetches from the top in one query and replaces the rows.
-    const more = await cache.get(query, { source: 't' }, null, 900);
-    expect(more.rows.map((r) => r[0])).toEqual(Array.from({ length: 900 }, (_, i) => i));
-    expect(fetches().at(-1)).toEqual({ source: 't', orderBy: [{ column: 'id', dir: 'asc' }], limit: 901 });
-    expect(fetches().every((c) => c.offset === undefined)).toBe(true);
+    expect(fetches()).toEqual([{ source: 't', orderBy: [{ column: 'id', dir: 'asc' }], limit: 51, offset: 0 }]);
+    // More rows extend what was fetched (never re-fetched from the top), and the server's row limit
+    // (300 per query here) only means another chunk.
+    const more = await cache.get(query, { source: 't' }, null, 1_200);
+    expect(more.rows.map((r) => r[0])).toEqual(Array.from({ length: 1_200 }, (_, i) => i));
+    expect(more).toMatchObject({ hasMore: true, total: 5_000 });
+    expect(fetches().map((c) => c.offset)).toEqual([0, 51, 351, 651, 951]);
   });
 
-  it('a single-query table stops at the server row limit, and the note says fetching more will not help', async () => {
-    const { query, fetches } = unsortable(5_000, 1_000);
+  it('drops rows a later chunk repeats from the tie group it continues, and keeps the rows shown in place', async () => {
+    // Ten rows tie on id; the attrs column (a MAP) is all that tells them apart, and each query
+    // orders the tie group differently.
+    const tied = Array.from({ length: 10 }, (_, k) => [1, { k: String(k) }] as const);
+    let call = 0;
+    const query: QueryFn = async (spec) => {
+      if (spec.aggregates) return { columns: [{ name: 'n', type: 'LONG' }], rows: [[12]], truncated: false };
+      const order = call++ % 2 ? [...tied].reverse() : tied;
+      const all = [[0, { k: 'a' }], ...order, [2, { k: 'z' }]] as unknown as (string | number)[][];
+      const offset = spec.offset ?? 0;
+      return { columns: [{ name: 'id', type: 'LONG' }, { name: 'attrs', type: 'MAP<STRING,STRING>' }], rows: all.slice(offset, offset + (spec.limit ?? 12)), truncated: false };
+    };
     const cache = new TableRowCache();
-    const got = await cache.get(query, { source: 't' }, null, 1_200);
-    expect(got).toMatchObject({ hasMore: true, capped: true, total: 5_000 });
-    expect(got.rows).toHaveLength(1_000);
-    await cache.get(query, { source: 't' }, null, 1_500);
-    expect(fetches()).toHaveLength(1); // capped: not fetched again
-    const d = tableChatData({ widget: 'dbx-table', title: 'T', columns: ['id'], rows: got.rows as Cell[][], total: got.total, hasMore: got.hasMore, capped: got.capped, loaded: 50 });
-    const { coverage, widgets } = chatContext([d], 'q', []);
-    expect(coverageNote(widgets, coverage)).toEqual({ text: 'Answers use data from 1 widget on this page. T: 1,000 of 5,000 rows (server row limit).', canFetchMore: false });
-    // Under the limit, it isn't capped.
-    const small = await new TableRowCache().get(unsortable(5_000, 1_000).query, { source: 't' }, null, 600);
-    expect(small.capped).toBeUndefined();
+    const first = await cache.get(query, { source: 't' }, null, 4); // probe (call 0), then rows 0..4 in order "tied"
+    const shown = first.rows.map((r) => JSON.stringify(r));
+    const all = await cache.get(query, { source: 't' }, null, 12);
+    expect(all.rows.slice(0, 4).map((r) => JSON.stringify(r))).toEqual(shown);
+    const keys = all.rows.map((r) => JSON.stringify(r));
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it('sends the rows in view, without citing positions, when they are not the provided rows at that position', () => {
+    const provided = Array.from({ length: 40 }, (_, i) => [`INV-${i}`]);
+    // The list loaded before a new client refetched the rows: what is in view no longer lines up.
+    const d = tableChatData({ widget: 'dbx-table', title: 'Invoices', columns: ['Invoice'], rows: provided, total: 100, hasMore: true, loaded: 20, inView: { first: 0, rows: [['OLD-1'], ['OLD-2']] } });
+    const { context } = chatContext([d], 'q', []);
+    expect(context.map((c) => c.title)).toEqual(['Invoices', 'Invoices (in view)']);
+    expect(context[0]!.summary).toContain('The list on screen has loaded 20 rows, which may not match the rows provided; the rows in view are listed separately as "Invoices (in view)".');
+    expect(context[0]!.summary).not.toMatch(/rows 1–2 are in view/);
+    expect(context[1]!.summary).not.toMatch(/rows 1–2/);
+    // No room for the extra entry: the summary still makes no claim about positions.
+    expect(d.summaryFor!(40, false)).toContain('The list on screen has loaded 20 rows, which may not match the rows provided.');
+  });
+
+  it('an aborted caller does not fail another caller waiting on the same column probe', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const query: QueryFn = async (spec, o) => {
+      if (spec.limit === 1) {
+        expect(o?.signal).toBeUndefined(); // the shared probe carries no caller's signal
+        await gate;
+      }
+      if (spec.aggregates) return { columns: [{ name: 'n', type: 'LONG' }], rows: [[3]], truncated: false };
+      return { columns: [{ name: 'id', type: 'LONG' }], rows: [[1], [2], [3]].slice(0, spec.limit), truncated: false };
+    };
+    const cache = new TableRowCache();
+    const first = new AbortController();
+    const a = cache.get(query, { source: 't' }, null, 2, first.signal);
+    const b = cache.get(query, { source: 't' }, { column: 'id', dir: 'desc' }, 2);
+    first.abort();
+    await expect(a).rejects.toThrow();
+    release();
+    await expect(b).resolves.toMatchObject({ total: 3 });
+  });
+
+  it('stops a call when a chunk is nothing but repeats (a source that ignores OFFSET cannot loop forever)', async () => {
+    const query: QueryFn = async (spec) =>
+      spec.aggregates ? { columns: [{ name: 'n', type: 'LONG' }], rows: [[9]], truncated: false } : { columns: [{ name: 'id', type: 'LONG' }, { name: 'm', type: 'MAP<STRING,STRING>' }], rows: [[1, null]], truncated: true };
+    const got = await new TableRowCache().get(query, { source: 't' }, null, 5);
+    expect(got.rows).toEqual([[1, null]]);
   });
 
   it('a table whose columns all sort is still fetched in chunks', async () => {
@@ -511,7 +558,7 @@ describe('fifth review fixes', () => {
     await new TableRowCache().get(query, { source: 't' }, null, 5);
     const fetch = calls.find((c) => !c.aggregates && c.limit === 6)!;
     expect(fetch.orderBy!.map((o) => o.column)).toEqual(['id', 'ts', 'amt', 'name', 'day', 'ok', 'code']);
-    expect(fetch.offset).toBeUndefined(); // columns were left out: one query
+    expect(fetch.offset).toBe(0);
   });
 });
 

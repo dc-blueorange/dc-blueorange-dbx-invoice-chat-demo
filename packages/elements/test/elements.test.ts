@@ -173,16 +173,45 @@ describe('<dbx-table>', () => {
     expect(f.specs.filter((s) => !s.aggregates && s.offset === undefined)).toHaveLength(1);
   });
 
-  it('shows empty, server-row-limit and error states', async () => {
+  it('keeps loading a table it cannot sort totally in chunks, past the server row limit', async () => {
+    const io = stubIntersectionObserver();
+    // A MAP column can't be a tie-breaker; the server returns at most 2 rows per query.
+    const f = installFetch((spec) => {
+      if (spec.aggregates) return result([['n', 'LONG']], [[9]]);
+      const off = spec.offset ?? 0;
+      const want = Math.min(spec.limit ?? 9, Math.max(0, 9 - off));
+      return result([['a', 'INT'], ['m', 'MAP<STRING,STRING>']], Array.from({ length: Math.min(2, want) }, (_, i) => [off + i, null]), want > 2);
+    });
+    const el = await mount('dbx-table', { source: 's', 'page-size': '3' });
+    await flush(8);
+    expect(text(el)).toContain('Showing 3 of 9 rows');
+    io.trigger();
+    await flush(12);
+    const ids = Array.from(shadow(el).querySelectorAll('tbody tr'), (r) => r.querySelector('td')!.textContent);
+    expect(ids).toEqual(['0', '1', '2', '3', '4', '5']);
+    // Batches extend the rows (OFFSET), never re-fetch from the top.
+    expect(rowSpecs(f.specs).map((s) => s.offset)).toEqual([0, 2, 4, 6]);
+  });
+
+  it('watches against the viewport when the scroll area has no height limit', async () => {
+    const io = stubIntersectionObserver();
+    installFetch(source(5));
+    const real = window.getComputedStyle;
+    const spy = vi.spyOn(window, 'getComputedStyle').mockImplementation((e, p) => (e instanceof HTMLElement && e.classList.contains('scroll') ? ({ maxHeight: 'none' } as CSSStyleDeclaration) : real(e, p)));
+    try {
+      await mount('dbx-table', { source: 'invoices', 'page-size': '2' });
+      expect(io.live()[0]!.options!.root).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+    await mount('dbx-table', { source: 'invoices', 'page-size': '2' });
+    expect(io.live().at(-1)!.options!.root).toBeInstanceOf(HTMLElement);
+  });
+
+  it('shows empty and error states', async () => {
     installFetch(() => result([['a', 'INT']], []));
     const empty = await mount('dbx-table', { source: 's' });
     expect(text(empty)).toContain('No data');
-
-    // A column that can't be sorted: one query from the top, which the server's row limit cuts short.
-    installFetch((spec) => (spec.aggregates ? result([['n', 'LONG']], [[9_000]]) : result([['a', 'INT'], ['m', 'MAP<STRING,STRING>']], [[1, null]], spec.limit !== 1)));
-    const capped = await mount('dbx-table', { source: 's' });
-    expect(text(capped)).toContain('Showing 1 of 9,000 rows. The server row limit stopped the list');
-    expect(more(capped).hidden).toBe(true);
 
     installFetch(() => ({ status: 404, body: { error: "Unknown source 'nope'", code: 'UNKNOWN_SOURCE' } }));
     const errors: unknown[] = [];
