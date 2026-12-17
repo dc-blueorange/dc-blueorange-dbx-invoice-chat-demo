@@ -1,0 +1,146 @@
+import type { ChatRequest, ChatResponse, DbxClient, HealthInfo, QueryResult, QuerySpec, Scalar } from '@dbx-widgets/core';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DbxChat, DbxInvoiceList, DbxPicker, DbxProvider, useDbxSnapshots } from '../src/index.js';
+
+afterEach(() => cleanup());
+
+const result = (columns: [string, string][], rows: QueryResult['rows']): QueryResult => ({ columns: columns.map(([name, type]) => ({ name, type })), rows, truncated: false });
+
+/** A client whose `invoices` source has `total` rows (honouring limit/offset/COUNT) and `customers` has `customers` rows. */
+function makeClient(total: number, customers = 0) {
+  const specs: QuerySpec[] = [];
+  const chat = vi.fn(async (_req: ChatRequest): Promise<ChatResponse> => ({ answer: 'ok' }));
+  const client: DbxClient = {
+    endpoint: '/api/dbx',
+    query: vi.fn(async (spec: QuerySpec) => {
+      specs.push(spec);
+      const offset = spec.offset ?? 0;
+      if (spec.source === 'customers') {
+        const n = Math.max(0, Math.min(spec.limit ?? customers, customers - offset));
+        return result([['customer_id', 'LONG'], ['customer_name', 'STRING']], Array.from({ length: n }, (_, k) => [offset + k + 1, `Customer ${String(offset + k).padStart(4, '0')}`]));
+      }
+      if (spec.aggregates) return result([['n', 'LONG']], [[total]]);
+      const n = Math.max(0, Math.min(spec.limit ?? total, total - offset));
+      return result(
+        [['invoice_id', 'LONG'], ['invoice_number', 'STRING'], ['customer_name', 'STRING'], ['status', 'STRING']],
+        Array.from({ length: n }, (_, k) => [offset + k, `INV-${offset + k}`, 'Acme', 'Open']),
+      );
+    }),
+    sources: vi.fn(),
+    health: vi.fn(async (): Promise<HealthInfo> => ({ ok: true, mode: 'databricks', sources: [], chat: { available: true } })),
+    chat: (req) => chat(req),
+  };
+  return { client, chat, specs };
+}
+
+async function ask(text: string) {
+  const box = await screen.findByRole('textbox', { name: 'Question about the data on this page' });
+  fireEvent.change(box, { target: { value: text } });
+  await act(async () => {
+    fireEvent.submit(box.closest('form')!);
+  });
+}
+
+describe('DbxChat with paged tables', () => {
+  it('sends the first 20 pages, shows coverage, and fetches 20 more on request', async () => {
+    const { client, chat, specs } = makeClient(100);
+    render(
+      <DbxProvider client={client}>
+        <DbxInvoiceList heading="All invoices" pageSize={2} />
+        <DbxChat />
+      </DbxProvider>,
+    );
+    await screen.findByText('INV-0');
+    await ask('how many?');
+    await waitFor(() => expect(chat).toHaveBeenCalledTimes(1));
+    const table = chat.mock.calls[0]![0].context[0]!;
+    expect(table.rows).toHaveLength(40);
+    expect(table.summary).toMatch(/^Rows 1–40 of 100 provided/);
+    await screen.findByText('Answers use data from 1 widget on this page. All invoices: 40 of 100 rows.');
+
+    const before = specs.length;
+    await ask('again');
+    await waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
+    expect(specs.length).toBe(before);
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('Fetch 20 more pages'));
+    });
+    await screen.findByText('Answers use data from 1 widget on this page. All invoices: 80 of 100 rows.');
+    await act(async () => {
+      fireEvent.click(screen.getByText('Fetch 20 more pages'));
+    });
+    await screen.findByText('Answers use data from 1 widget on this page.');
+    expect(screen.queryByText('Fetch 20 more pages')).toBeNull();
+    await ask('all?');
+    await waitFor(() => expect(chat).toHaveBeenCalledTimes(3));
+    expect(chat.mock.calls[2]![0].context[0]!.rows).toHaveLength(100);
+    expect(chat.mock.calls[2]![0].context[0]!.summary).toMatch(/^All 100 rows provided\./);
+  });
+
+  it('Clear goes back to 20 pages', async () => {
+    const { client, chat } = makeClient(100);
+    render(
+      <DbxProvider client={client}>
+        <DbxInvoiceList heading="Invoices" pageSize={2} />
+        <DbxChat />
+      </DbxProvider>,
+    );
+    await screen.findByText('INV-0');
+    await ask('q');
+    await act(async () => {
+      fireEvent.click(await screen.findByText('Fetch 20 more pages'));
+    });
+    await screen.findByText(/80 of 100 rows/);
+    await act(async () => {
+      fireEvent.click(screen.getByText('Clear'));
+    });
+    await ask('q2');
+    await waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
+    expect(chat.mock.calls[1]![0].context[0]!.rows).toHaveLength(40);
+  });
+});
+
+describe('DbxPicker', () => {
+  let readSnapshots: () => unknown[] = () => [];
+  function Probe() {
+    readSnapshots = useDbxSnapshots();
+    return null;
+  }
+
+  it('loads every option in chunks, searches, and reports the selection to the chat', async () => {
+    const { client, specs } = makeClient(0, 663);
+    const changes: [Scalar, string | undefined][] = [];
+    function Page() {
+      const [value, setValue] = useState<Scalar>(null);
+      return (
+        <DbxProvider client={client}>
+          <Probe />
+          <DbxPicker
+            heading="Customer"
+            source="customers"
+            valueColumn="customer_id"
+            labelColumn="customer_name"
+            value={value}
+            onChange={(v, o) => {
+              changes.push([v, o?.label]);
+              setValue(v);
+            }}
+          />
+        </DbxProvider>
+      );
+    }
+    render(<Page />);
+    const select = await screen.findByRole('combobox', { name: 'Customer' });
+    expect(select.querySelectorAll('option')).toHaveLength(664);
+    expect(specs.map((s) => s.offset)).toEqual([0, 500]);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'customer 0012' } });
+    expect([...select.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['Choose…', 'Customer 0012']);
+    fireEvent.change(select, { target: { value: '13' } });
+    expect(changes).toEqual([[13, 'Customer 0012']]);
+    await waitFor(() => expect(readSnapshots()).toEqual([{ widget: 'dbx-picker', title: 'Customer', summary: 'Selected: Customer 0012.', columns: [], rows: [] }]));
+    expect((select as HTMLSelectElement).value).toBe('13');
+  });
+});

@@ -118,6 +118,14 @@ export const reactStyles = /* css */ `
 .dbx-root .dbx-btn.dbx-primary:hover:not(:disabled) { color: #fff; filter: brightness(1.08); }
 .dbx-root .dbx-chat-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--_muted); font-size: 12px; }
 .dbx-root .dbx-unavailable { color: var(--_muted); padding: 12px 4px; }
+.dbx-root .dbx-chat-btns { display: flex; gap: 6px; flex-shrink: 0; }
+.dbx-root .dbx-picker { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.dbx-root .dbx-picker input, .dbx-root .dbx-picker select {
+  font: inherit; color: inherit; background: var(--_surface); border: 1px solid var(--_border); border-radius: 6px; padding: 6px 8px; min-width: 0;
+}
+.dbx-root .dbx-picker input { flex: 1 1 180px; }
+.dbx-root .dbx-picker select { flex: 2 1 260px; }
+.dbx-root .dbx-picker-count { color: var(--_muted); font-size: 12px; }
 `;
 
 const STYLE_ID = 'dbx-widgets-react-styles';

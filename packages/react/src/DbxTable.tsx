@@ -1,4 +1,5 @@
 import {
+  chatRowCount,
   DEFAULT_PAGE_SIZE,
   INITIAL_TABLE_STATE,
   nextSort,
@@ -9,6 +10,8 @@ import {
   tableSnapshot,
   tableSpec,
   tableView,
+  tableChatData,
+  TableRowCache,
   type ColumnInfo,
   type Filter,
   type OrderBy,
@@ -18,8 +21,8 @@ import {
   type ValueFormat,
   type WidgetSnapshot,
 } from '@dbx-widgets/core';
-import { useState, type ReactNode } from 'react';
-import { useDbxQuery, useDbxSnapshot } from './context.js';
+import { useRef, useState, type ReactNode } from 'react';
+import { useDbxClient, useDbxQuery, useDbxSnapshot, type ChatDataProvider } from './context.js';
 import { DataTable } from './DataTable.js';
 import { Frame, StateMessage, useSpec, type CommonProps } from './frame.js';
 
@@ -60,6 +63,10 @@ export function PagedTable({ config, formats, labels, hidden, wrap, emptyMessage
     setStored((prev) => ({ key: configKey, state: update(prev.key === configKey ? prev.state : INITIAL_TABLE_STATE) }));
 
   const { data, error, loading } = useDbxQuery(configError ? null : tableSpec(config, state));
+  const client = useDbxClient();
+  const chatRows = useRef<TableRowCache>(null as unknown as TableRowCache);
+  if (!chatRows.current) chatRows.current = new TableRowCache();
+  let chatData: ChatDataProvider | undefined;
 
   let body: ReactNode;
   let snapshot: WidgetSnapshot | null = null;
@@ -85,6 +92,14 @@ export function PagedTable({ config, formats, labels, hidden, wrap, emptyMessage
         filters: config.filters,
         label: (col) => labels?.[col] ?? humanize(col),
       });
+      // For the chat: the first `pages` pages with the same filters and sort, not only this page.
+      const pageSize = config.pageSize ?? DEFAULT_PAGE_SIZE;
+      const sort = state.sort ?? config.orderBy?.[0] ?? null;
+      chatData = async (pages, signal) => {
+        const got = await chatRows.current.get((spec, o) => client.query(spec, o), config, state.sort, chatRowCount(pages, pageSize), signal);
+        const all = tableCells({ columns: got.columns, rows: got.rows, formats, labels, hidden, locale: common.locale, currency: common.currency });
+        return tableChatData({ widget, title: common.heading, columns: all.columns, rows: all.rows, total: got.total, hasMore: got.hasMore, page: state.page, pageSize, sort, filters: config.filters, label: (col) => labels?.[col] ?? humanize(col) });
+      };
       const selectedIndex = isSelected ? view.rows.findIndex((r) => isSelected(r, view.columns)) : -1;
       body = (
         <>
@@ -130,7 +145,7 @@ export function PagedTable({ config, formats, labels, hidden, wrap, emptyMessage
   }
   // While a reload is in flight the previous data is still on screen, but `snapshot` may already pair it
   // with the new page, sort, filters or props: report nothing until the new data arrives.
-  useDbxSnapshot(loading ? null : snapshot);
+  useDbxSnapshot(loading ? null : snapshot, snapshot?.rows.length ? chatData : undefined);
   return (
     <Frame {...common} busy={loading}>
       {body}
