@@ -24,7 +24,7 @@ const chatStyles = /* css */ `
 .chat { display: flex; flex-direction: column; gap: 10px; }
 .log { display: flex; flex-direction: column; gap: 8px; max-height: var(--dbx-chat-height, 360px); overflow-y: auto; }
 .log:empty { display: none; }
-.msg { padding: 8px 10px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 92%; }
+.msg { padding: 8px 10px; border-radius: min(8px, var(--_radius)); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 92%; }
 .msg.user { align-self: flex-end; background: var(--_accent); color: var(--dbx-accent-ink, #fff); }
 .msg.assistant { align-self: flex-start; background: var(--_subtle); border: 1px solid var(--_border); }
 .msg.note { align-self: center; color: var(--_muted); font-size: 12px; background: none; padding: 2px 4px; }
@@ -34,7 +34,7 @@ const chatStyles = /* css */ `
 form { display: flex; gap: 8px; align-items: flex-end; }
 textarea {
   flex: 1; resize: vertical; min-height: 40px; max-height: 160px; font: inherit; color: inherit; background: var(--_surface);
-  border: 1px solid var(--_border); border-radius: 6px; padding: 8px;
+  border: 1px solid var(--_border); border-radius: min(6px, var(--_radius)); padding: 8px;
 }
 textarea:focus-visible { outline: 2px solid var(--_accent); outline-offset: 1px; }
 .actions { display: flex; gap: 6px; }
