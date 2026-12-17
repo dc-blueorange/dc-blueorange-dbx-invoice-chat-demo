@@ -127,7 +127,7 @@ describe('snapshot builders', () => {
   it('chart lists points', () => {
     const s = chartSnapshot({ title: 'Top', type: 'bar', xLabel: 'Customer', yLabel: 'Balance', points: [{ label: 'A', text: '$1' }] });
     expect(s).toMatchObject({ widget: 'dbx-chart', title: 'Top', columns: ['Customer', 'Balance'], rows: [['A', '$1']] });
-    expect(s.summary).toBe('bar chart, 1 point');
+    expect(s.summary).toBe('bar chart, 1 point.');
   });
 
   it('table describes paging, sort and filters with labels', () => {

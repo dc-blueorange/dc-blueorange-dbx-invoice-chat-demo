@@ -1,5 +1,6 @@
 import {
   chatRowCount,
+  visiblePageBeyondChatRows,
   DEFAULT_PAGE_SIZE,
   INITIAL_TABLE_STATE,
   nextSort,
@@ -99,6 +100,8 @@ export class DbxTable extends DbxElement {
   protected async load(signal: AbortSignal): Promise<void> {
     const cfg = this.tableConfig();
     const formats = this.formats();
+    // A reload (refresh, new filters, endpoint or client) may change the data: the chat refetches.
+    this.#chatRows.reset();
     const result = await this.query(tableSpec(cfg, this.state), signal);
     const view = tableView(result, cfg, this.state);
     this.lastView = view;
@@ -154,11 +157,13 @@ export class DbxTable extends DbxElement {
     const visible = this.snapshot();
     if (!visible || !this.lastView || !visible.rows.length) return visible ? { snapshot: visible } : null;
     const cfg = this.tableConfig();
+    // Paged far past the row cap: send what is on screen rather than rows the user isn't looking at.
+    if (visiblePageBeyondChatRows(this.state.page, cfg.pageSize)) return { snapshot: visible };
     const sort = this.state.sort ?? cfg.orderBy?.[0] ?? null;
     const client = this.getClientInstance();
     let got;
     try {
-      got = await this.#chatRows.get((spec, o) => client.query(spec, o), cfg, this.state.sort, chatRowCount(pages, cfg.pageSize), signal);
+      got = await this.#chatRows.get((spec, o) => client.query(spec, o), cfg, this.state.sort, chatRowCount(pages, cfg.pageSize, this.state.page), signal);
     } catch (err) {
       signal?.throwIfAborted();
       if (isAbortError(err)) throw err;

@@ -122,6 +122,48 @@ describe('<dbx-chat> with paged tables', () => {
   });
 });
 
+describe('review fixes', () => {
+  it('a refreshed table re-fetches its chat rows instead of answering from the old ones', async () => {
+    const { specs } = invoices(100);
+    const list = await mount('dbx-invoice-list', { 'page-size': '2' });
+    const { client } = chatClient();
+    const el = await mountChat(client);
+    await el.ask('q');
+    const before = specs.filter((s) => !s.aggregates && (s.limit ?? 0) > 3).length;
+    await list.refresh();
+    await el.ask('q2');
+    expect(specs.filter((s) => !s.aggregates && (s.limit ?? 0) > 3).length).toBe(before + 1);
+  });
+
+  it('a page beyond the first 20 is still sent: rows are fetched through the page on screen', async () => {
+    invoices(100);
+    const list = await mount('dbx-invoice-list', { heading: 'Invoices', 'page-size': '2' });
+    (list as unknown as { state: { sort: null; page: number } }).state = { sort: null, page: 29 };
+    await list.refresh();
+    const { client, chat } = chatClient();
+    const el = await mountChat(client);
+    await el.ask('what is on screen?');
+    const sent = chat.mock.calls[0]![0].context[0]!;
+    expect(sent.rows).toHaveLength(60);
+    expect(sent.rows.at(-1)![0]).toBe('INV-59');
+    expect(sent.summary).toMatch(/^Rows 1–60 of 100 provided.*On screen: page 30 \(rows 59–60\)\./);
+  });
+
+  it('a picker that failed to reload reports no selection, even after `value` changes', async () => {
+    let fail = false;
+    installFetch((spec) => (fail ? { status: 500, body: { error: 'boom' } } : result([['customer_id', 'LONG'], ['customer_name', 'STRING']], [[1, 'Acme'], [2, 'Globex']].slice(spec.offset ?? 0))));
+    const picker = (await mount('dbx-picker', { source: 'customers', 'value-column': 'customer_id', 'label-column': 'customer_name' })) as DbxPicker;
+    await flush();
+    fail = true;
+    picker.setAttribute('filters', '[{"column":"customer_id","op":">","value":0}]');
+    await flush();
+    picker.value = '1';
+    await flush();
+    expect(picker.snapshot()).toBeNull();
+    expect(picker.selected).toBeNull();
+  });
+});
+
 describe('<dbx-picker>', () => {
   const customers = (n: number) =>
     installFetch((spec) => {

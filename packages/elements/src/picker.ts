@@ -86,6 +86,15 @@ export class DbxPicker extends DbxElement {
     this.#renderOptions();
   }
 
+  /** Entering loading/error/empty: drop the old controls so a later `value` change can't report a stale selection. */
+  protected override renderState(kind: 'loading' | 'error' | 'empty', message: string): void {
+    this.#select = undefined;
+    this.#search = undefined;
+    this.#count = undefined;
+    if (kind !== 'loading') this.#options = [];
+    super.renderState(kind, message);
+  }
+
   #choose(value: string): void {
     this.value = value;
     const option = this.selected;

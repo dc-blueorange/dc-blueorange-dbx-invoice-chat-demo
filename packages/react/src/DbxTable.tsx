@@ -1,5 +1,6 @@
 import {
   chatRowCount,
+  visiblePageBeyondChatRows,
   DEFAULT_PAGE_SIZE,
   INITIAL_TABLE_STATE,
   nextSort,
@@ -21,7 +22,7 @@ import {
   type ValueFormat,
   type WidgetSnapshot,
 } from '@dbx-widgets/core';
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useDbxClient, useDbxQuery, useDbxSnapshot, type ChatDataProvider } from './context.js';
 import { DataTable } from './DataTable.js';
 import { Frame, StateMessage, useSpec, type CommonProps } from './frame.js';
@@ -66,6 +67,8 @@ export function PagedTable({ config, formats, labels, hidden, wrap, emptyMessage
   const client = useDbxClient();
   const chatRows = useRef<TableRowCache>(null as unknown as TableRowCache);
   if (!chatRows.current) chatRows.current = new TableRowCache();
+  // New data (refetch, new filters, client or endpoint): the chat refetches its rows too.
+  useEffect(() => chatRows.current.reset(), [data]);
   let chatData: ChatDataProvider | undefined;
 
   let body: ReactNode;
@@ -95,8 +98,11 @@ export function PagedTable({ config, formats, labels, hidden, wrap, emptyMessage
       // For the chat: the first `pages` pages with the same filters and sort, not only this page.
       const pageSize = config.pageSize ?? DEFAULT_PAGE_SIZE;
       const sort = state.sort ?? config.orderBy?.[0] ?? null;
+      const onScreen = snapshot;
       chatData = async (pages, signal) => {
-        const got = await chatRows.current.get((spec, o) => client.query(spec, o), config, state.sort, chatRowCount(pages, pageSize), signal);
+        // Paged far past the row cap: send what is on screen rather than rows the user isn't looking at.
+        if (visiblePageBeyondChatRows(state.page, pageSize)) return { snapshot: onScreen };
+        const got = await chatRows.current.get((spec, o) => client.query(spec, o), config, state.sort, chatRowCount(pages, pageSize, state.page), signal);
         const all = tableCells({ columns: got.columns, rows: got.rows, formats, labels, hidden, locale: common.locale, currency: common.currency });
         return tableChatData({ widget, title: common.heading, columns: all.columns, rows: all.rows, total: got.total, hasMore: got.hasMore, page: state.page, pageSize, sort, filters: config.filters, label: (col) => labels?.[col] ?? humanize(col) });
       };

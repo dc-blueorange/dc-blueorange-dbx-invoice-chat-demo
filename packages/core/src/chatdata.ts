@@ -35,6 +35,8 @@ export interface ChatData {
   snapshot: WidgetSnapshot;
   /** Set by paged tables. */
   coverage?: ChatCoverage;
+  /** The summary for when only the first `rows` rows are kept (used after trimming to the budget). */
+  summaryFor?: (rows: number) => string;
 }
 
 export type QueryFn = (spec: QuerySpec, opts?: { signal?: AbortSignal }) => Promise<QueryResult>;
@@ -48,13 +50,22 @@ export interface TableRows {
   hasMore: boolean;
 }
 
+/** Column types that can't be sorted on, so are never used as tie-breakers. */
+const UNSORTABLE = /^(ARRAY|MAP|STRUCT|BINARY|VARIANT|INTERVAL)/i;
+
 /**
  * A table's rows from the top, for the chat: fetched in chunks of `CHAT_FETCH_CHUNK`, kept between
  * questions, and extended (not re-fetched) when more are asked for. A different source, columns,
- * filters or sort starts over.
+ * filters or sort, or a `reset()` (the table reloaded), starts over.
+ *
+ * Chunks are separate LIMIT/OFFSET queries, so the sort is made total: after the table's own sort,
+ * every other column is added as a tie-breaker. Otherwise rows that tie on the sort column could be
+ * returned in a different order by each query, and chunk edges would repeat or skip rows.
  */
 export class TableRowCache {
+  #epoch = 0;
   #key: string | undefined;
+  #order: OrderBy[] | undefined;
   #columns: ColumnInfo[] = [];
   #rows: Scalar[][] = [];
   #done = false;
@@ -62,6 +73,11 @@ export class TableRowCache {
   #totalKnown = false;
   /** Calls run one at a time, so overlapping requests (prefetch + question) never interleave appends. */
   #queue: Promise<unknown> = Promise.resolve();
+
+  /** Forget the cached rows (call when the table reloads: refresh, new client or endpoint). */
+  reset(): void {
+    this.#epoch++;
+  }
 
   get(query: QueryFn, cfg: TableConfig, sort: OrderBy | null, count: number, signal?: AbortSignal): Promise<TableRows> {
     const run = this.#queue.catch(() => undefined).then(() => this.#get(query, cfg, sort, count, signal));
@@ -74,9 +90,10 @@ export class TableRowCache {
     const base = tableSpec(cfg, { sort, page: 0 });
     delete base.limit;
     delete base.offset;
-    const key = JSON.stringify(base);
+    const key = `${this.#epoch}|${JSON.stringify(base)}`;
     if (key !== this.#key) {
       this.#key = key;
+      this.#order = undefined;
       this.#columns = [];
       this.#rows = [];
       this.#done = false;
@@ -85,10 +102,19 @@ export class TableRowCache {
     }
     const totalPromise = this.#totalKnown ? null : countRows(query, base, signal);
     totalPromise?.catch(() => undefined); // awaited below; don't report it unhandled if a row fetch throws first
+    if (!this.#order && !this.#done && this.#rows.length <= count) {
+      // Learn the column names (one row) when the table doesn't list them, to build the tie-breakers.
+      const columns = base.select ? null : (await query({ ...base, limit: 1 }, { signal })).columns;
+      signal?.throwIfAborted();
+      const names = base.select ?? columns!.filter((c) => !UNSORTABLE.test(c.type)).map((c) => c.name);
+      const sorted = base.orderBy ?? [];
+      const ties = names.filter((n) => !sorted.some((o) => o.column === n)).map((column) => ({ column, dir: 'asc' as const }));
+      this.#order = [...sorted, ...ties].slice(0, 100);
+    }
     while (!this.#done && this.#rows.length <= count) {
       // One row beyond `count` tells whether more exist.
       const limit = Math.min(CHAT_FETCH_CHUNK, count + 1 - this.#rows.length);
-      const res = await query({ ...base, limit, offset: this.#rows.length }, { signal });
+      const res = await query({ ...base, ...(this.#order?.length ? { orderBy: this.#order } : {}), limit, offset: this.#rows.length }, { signal });
       signal?.throwIfAborted();
       this.#columns = res.columns;
       this.#rows.push(...res.rows);
@@ -139,27 +165,45 @@ export function tableChatData(opts: {
 }): ChatData {
   const label = opts.label ?? ((c: string) => c);
   const pageSize = opts.pageSize ?? DEFAULT_PAGE_SIZE;
-  const n = opts.rows.length;
-  const parts: string[] = [];
-  if (!n) parts.push('No rows.');
-  else if (!opts.hasMore) parts.push(`All ${fmtInt(n)} row${n === 1 ? '' : 's'} provided.`);
-  else
-    parts.push(
-      opts.total !== null
-        ? `Rows 1–${fmtInt(n)} of ${fmtInt(opts.total)} provided, in the sort order below; the other ${fmtInt(Math.max(0, opts.total - n))} rows were not provided.`
-        : `Rows 1–${fmtInt(n)} provided, in the sort order below; more rows exist that were not provided.`,
-    );
-  if (n) {
-    const first = opts.page * pageSize + 1;
-    parts.push(`On screen: page ${opts.page + 1} (rows ${fmtInt(first)}–${fmtInt(first + pageSize - 1)}).`);
-  }
-  if (opts.sort) parts.push(`Sorted by ${label(opts.sort.column)} ${opts.sort.dir === 'desc' ? 'descending' : 'ascending'}.`);
-  if (opts.filters?.length) parts.push(`Filtered: ${opts.filters.map((f) => describeFilter(f, label)).join('; ')}.`);
+  const all = opts.rows.length;
+  const summaryFor = (n: number): string => {
+    const more = opts.hasMore || n < all;
+    const total = opts.hasMore ? opts.total : all;
+    const parts: string[] = [];
+    if (!n) parts.push(all ? 'No rows provided.' : 'No rows.');
+    else if (!more) parts.push(`All ${fmtInt(n)} row${n === 1 ? '' : 's'} provided.`);
+    else
+      parts.push(
+        total !== null
+          ? `Rows 1–${fmtInt(n)} of ${fmtInt(total)} provided, in the sort order below; the other ${fmtInt(Math.max(0, total - n))} rows were not provided.`
+          : `Rows 1–${fmtInt(n)} provided, in the sort order below; more rows exist that were not provided.`,
+      );
+    if (all) {
+      const first = opts.page * pageSize + 1;
+      const last = first + pageSize - 1;
+      parts.push(`On screen: page ${opts.page + 1} (rows ${fmtInt(first)}–${fmtInt(last)})${more && n && last > n ? ', not all of which were provided' : ''}.`);
+    }
+    if (opts.sort) parts.push(`Sorted by ${label(opts.sort.column)} ${opts.sort.dir === 'desc' ? 'descending' : 'ascending'}.`);
+    if (opts.filters?.length) parts.push(`Filtered: ${opts.filters.map((f) => describeFilter(f, label)).join('; ')}.`);
+    return parts.join(' ');
+  };
   const title = opts.title || opts.widget;
   return {
-    snapshot: { widget: opts.widget, ...(opts.title ? { title: opts.title } : {}), summary: parts.join(' '), columns: opts.columns, rows: opts.rows },
-    coverage: { title, included: n, total: opts.hasMore ? opts.total : n, complete: !opts.hasMore },
+    snapshot: { widget: opts.widget, ...(opts.title ? { title: opts.title } : {}), summary: summaryFor(all), columns: opts.columns, rows: opts.rows },
+    coverage: { title, included: all, total: opts.hasMore ? opts.total : all, complete: !opts.hasMore },
+    summaryFor,
   };
+}
+
+/** Rows a paged table fetches for the chat: `pages` pages, and at least through the page on screen. */
+export function chatRowCount(pages: number, pageSize: number | undefined, page = 0): number {
+  const size = pageSize ?? DEFAULT_PAGE_SIZE;
+  return Math.min(CHAT_LIMITS.rowsPerWidget, Math.max(Math.max(1, pages) * size, (page + 1) * size));
+}
+
+/** True when the page on screen lies beyond what a paged table can send (the per-widget row cap). */
+export function visiblePageBeyondChatRows(page: number, pageSize: number | undefined): boolean {
+  return (page + 1) * (pageSize ?? DEFAULT_PAGE_SIZE) > CHAT_LIMITS.rowsPerWidget;
 }
 
 /** The request context for a question, trimmed to budget, with coverage updated to what was kept. */
@@ -173,6 +217,8 @@ export function chatContext(items: ChatData[], question: string, history: ChatTu
     if (!d.coverage) return;
     const kept = i < context.length ? context[i]!.rows.length : 0;
     const trimmed = kept < d.coverage.included;
+    // Restate which rows were provided, so the model never cites more rows than it was given.
+    if (trimmed && d.summaryFor && i < context.length) context[i] = { ...context[i]!, summary: `${d.summaryFor(kept)} (Trimmed to fit the request size.)`.slice(0, CHAT_LIMITS.textChars) };
     coverage.push({ ...d.coverage, included: kept, complete: d.coverage.complete && !trimmed, ...(trimmed ? { trimmed } : {}) });
   });
   return { context, coverage };
@@ -190,7 +236,3 @@ export function coverageNote(widgets: number, coverage: ChatCoverage[]): { text:
   return { text, canFetchMore: partial.some((c) => !c.trimmed && c.included < CHAT_LIMITS.rowsPerWidget) };
 }
 
-/** Rows a paged table sends for `pages` pages, capped at the per-widget row limit. */
-export function chatRowCount(pages: number, pageSize: number | undefined): number {
-  return Math.min(CHAT_LIMITS.rowsPerWidget, Math.max(1, pages) * (pageSize ?? DEFAULT_PAGE_SIZE));
-}

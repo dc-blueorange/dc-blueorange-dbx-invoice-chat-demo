@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  chartLimitNote,
   CHAT_FETCH_CHUNK,
+  loadPickerOptions,
+  PICKER_MAX_OPTIONS,
+  visiblePageBeyondChatRows,
   CHAT_LIMITS,
   chatContext,
   chatRowCount,
@@ -50,7 +54,7 @@ describe('TableRowCache', () => {
   it('uses the clicked sort instead of the default', async () => {
     const { query, rowCalls } = source(10);
     await new TableRowCache().get(query, cfg, { column: 'x', dir: 'asc' }, 5);
-    expect(rowCalls()[0]!.orderBy).toEqual([{ column: 'x', dir: 'asc' }]);
+    expect(rowCalls()[0]!.orderBy).toEqual([{ column: 'x', dir: 'asc' }, { column: 'i', dir: 'asc' }]);
   });
 
   it('returns everything, with hasMore false, when the table is smaller than asked', async () => {
@@ -171,5 +175,77 @@ describe('TableRowCache concurrency', () => {
     controller.abort();
     await expect(cache.get(query, cfg, null, 10, controller.signal)).rejects.toThrow();
     await expect(cache.get(query, cfg, null, 10)).resolves.toMatchObject({ hasMore: true });
+  });
+});
+
+describe('review fixes', () => {
+  it('adds every other column as a tie-breaker so chunks never repeat or skip rows that tie on the sort', async () => {
+    const { query, rowCalls } = source(1_000);
+    await new TableRowCache().get(query, { ...cfg, columns: ['payment_date', 'payment_id', 'amount'], orderBy: [{ column: 'payment_date', dir: 'desc' }] }, null, 10);
+    expect(rowCalls()[0]!.orderBy).toEqual([
+      { column: 'payment_date', dir: 'desc' },
+      { column: 'payment_id', dir: 'asc' },
+      { column: 'amount', dir: 'asc' },
+    ]);
+  });
+
+  it('learns the columns with a one-row probe when the table does not list them, skipping unsortable types', async () => {
+    const calls: QuerySpec[] = [];
+    const query: QueryFn = async (spec) => {
+      calls.push(spec);
+      if (spec.aggregates) return { columns: [{ name: 'n', type: 'LONG' }], rows: [[3]], truncated: false };
+      return { columns: [{ name: 'id', type: 'LONG' }, { name: 'tags', type: 'ARRAY<STRING>' }, { name: 'day', type: 'DATE' }], rows: [[1, null, 'd']].slice(0, spec.limit), truncated: false };
+    };
+    await new TableRowCache().get(query, { source: 't', orderBy: [{ column: 'day', dir: 'desc' }] }, null, 5);
+    const rows = calls.filter((c) => !c.aggregates);
+    expect(rows[0]).toMatchObject({ limit: 1 });
+    expect(rows[0]!.orderBy).toEqual([{ column: 'day', dir: 'desc' }]);
+    expect(rows[1]!.orderBy).toEqual([{ column: 'day', dir: 'desc' }, { column: 'id', dir: 'asc' }]);
+  });
+
+  it('reset() makes the next call fetch again (the table reloaded)', async () => {
+    const { query, rowCalls } = source(1_000);
+    const cache = new TableRowCache();
+    await cache.get(query, cfg, null, 10);
+    cache.reset();
+    await cache.get(query, cfg, null, 10);
+    expect(rowCalls()).toHaveLength(2);
+    expect(query.mock.calls.filter(([s]) => s.aggregates)).toHaveLength(2);
+  });
+
+  it('after trimming, the summary states the rows actually kept', () => {
+    const rows = Array.from({ length: 2_000 }, (_, i) => [`${'x'.repeat(190)} ${i}`, 'y'.repeat(150)]);
+    const table = tableChatData({ widget: 'dbx-table', title: 'Big', columns: ['a', 'b'], rows, total: 9_999, hasMore: true, page: 0 });
+    const { context, coverage } = chatContext([table], 'q', []);
+    const kept = context[0]!.rows.length;
+    expect(kept).toBe(coverage[0]!.included);
+    expect(context[0]!.summary).toMatch(new RegExp(`^Rows 1–${kept.toLocaleString('en-US')} of 9,999 provided`));
+    expect(context[0]!.summary).toMatch(/Trimmed to fit the request size\.\)$/);
+    expect(context[0]!.summary).not.toMatch(/1–2,000/);
+  });
+
+  it('fetches at least through the page on screen, and knows when that page is past the cap', () => {
+    expect(chatRowCount(20, 12, 30)).toBe(372);
+    expect(chatRowCount(20, 12, 3)).toBe(240);
+    expect(visiblePageBeyondChatRows(165, 12)).toBe(false);
+    expect(visiblePageBeyondChatRows(166, 12)).toBe(true);
+    const d = tableChatData({ widget: 'dbx-table', columns: ['a'], rows: [['a'], ['b']], total: 2, hasMore: false, page: 0, pageSize: 12 });
+    expect(d.snapshot.summary).toBe('All 2 rows provided. On screen: page 1 (rows 1–12).');
+  });
+
+  it('chartLimitNote says when a chart may not show every category', () => {
+    const bar = { source: 'invoices', type: 'bar' as const, x: 'customer', y: 'balance_due', agg: 'sum' as const, limit: 10 };
+    expect(chartLimitNote(bar, 9)).toBeUndefined();
+    expect(chartLimitNote(bar, 10)).toMatch(/^Shows only the top 10 by value; .*do not add up to the overall total\.$/);
+    expect(chartLimitNote({ source: 'm', type: 'line', x: 'month', y: 'sales', limit: 24 }, 24)).toBe('Shows only the latest 24 month values; earlier ones are not shown.');
+  });
+
+  it('the picker fetches one option past the cap so it can say options were left out', async () => {
+    const { query } = source(PICKER_MAX_OPTIONS + 1_000);
+    const { options, truncated } = await loadPickerOptions(query, { source: 'customers', valueColumn: 'i' });
+    expect(options).toHaveLength(PICKER_MAX_OPTIONS);
+    expect(truncated).toBe(true);
+    const exact = await loadPickerOptions(source(PICKER_MAX_OPTIONS).query, { source: 'customers', valueColumn: 'i' });
+    expect(exact.truncated).toBe(false);
   });
 });

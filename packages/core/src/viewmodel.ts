@@ -198,6 +198,18 @@ function latestFirst(cfg: ChartConfig): boolean {
   return cfg.type === 'line' && !cfg.orderBy?.length;
 }
 
+/**
+ * For the chat: when a chart shows as many points as its limit, other categories may exist that it
+ * doesn't show. Each point is still computed over all matching rows.
+ */
+export function chartLimitNote(cfg: ChartConfig, points: number): string | undefined {
+  const limit = chartSpec(cfg).limit ?? DEFAULT_CHART_LIMIT;
+  if (points < limit) return undefined;
+  if (latestFirst(cfg)) return `Shows only the latest ${points} ${cfg.x} values; earlier ones are not shown.`;
+  if (cfg.agg && !cfg.orderBy?.length) return `Shows only the top ${points} by value; other categories are not shown, so the points do not add up to the overall total.`;
+  return `Shows only the first ${points} points; others are not shown.`;
+}
+
 export function chartSpec(cfg: ChartConfig): QuerySpec {
   const raw = cfg.limit ?? DEFAULT_CHART_LIMIT;
   const limit = Number.isFinite(raw) ? Math.min(MAX_CHART_LIMIT, Math.max(1, Math.trunc(raw))) : DEFAULT_CHART_LIMIT;

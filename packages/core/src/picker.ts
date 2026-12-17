@@ -26,7 +26,8 @@ export async function loadPickerOptions(query: QueryFn, cfg: PickerConfig, signa
   const select = [...new Set([cfg.valueColumn, label])];
   const rows: Scalar[][] = [];
   let done = false;
-  while (!done && rows.length < PICKER_MAX_OPTIONS) {
+  // `<=` so the loop fetches one row past the cap, which tells whether options were left out.
+  while (!done && rows.length <= PICKER_MAX_OPTIONS) {
     const limit = Math.min(CHAT_FETCH_CHUNK, PICKER_MAX_OPTIONS + 1 - rows.length);
     const res = await query(
       {

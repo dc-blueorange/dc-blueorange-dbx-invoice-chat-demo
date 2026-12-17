@@ -1,5 +1,6 @@
 import {
   chartGeometry,
+  chartLimitNote,
   chartPoints,
   chartSnapshot,
   chartSpec,
@@ -135,6 +136,7 @@ export class DbxChart extends DbxElement {
         xLabel: humanize(cfg.x),
         yLabel: yLabelText,
         points: this.points.map((p) => ({ label: p.label, text: formatValue(p.value, fmt, fmtOpts) })),
+        limitNote: chartLimitNote(cfg, this.points.length),
       }),
     );
     const toggle = h(

@@ -231,11 +231,20 @@ export function kpiSnapshot(opts: { label?: string; title?: string; text: string
   return { widget: 'dbx-kpi', title: label, columns: [label], rows: [[opts.text]] };
 }
 
-export function chartSnapshot(opts: { title?: string; type: string; xLabel: string; yLabel: string; points: { label: string; text: string }[] }): WidgetSnapshot {
+export function chartSnapshot(opts: {
+  title?: string;
+  type: string;
+  xLabel: string;
+  yLabel: string;
+  points: { label: string; text: string }[];
+  /** Set when the chart may not show every category: from chartLimitNote. */
+  limitNote?: string;
+}): WidgetSnapshot {
+  const n = opts.points.length;
   return {
     widget: 'dbx-chart',
     ...(opts.title ? { title: opts.title } : {}),
-    summary: `${opts.type} chart, ${opts.points.length} point${opts.points.length === 1 ? '' : 's'}`,
+    summary: `${opts.type} chart, ${n} point${n === 1 ? '' : 's'}.${opts.limitNote ? ` ${opts.limitNote}` : ''}`,
     columns: [opts.xLabel, opts.yLabel],
     rows: opts.points.map((p) => [p.label, p.text]),
   };
