@@ -1,3 +1,4 @@
+import type { ChatResponse } from '@dbx-widgets/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 /** Wishes a purchase adds, and how many a new visitor starts with. */
@@ -16,9 +17,10 @@ function load(): number {
 
 /**
  * A local demo of metered chat use: each answered question uses a wish (`spend`, from `onAnswer`);
- * a failed or cancelled one doesn't. With none left, `canAsk()` returns false (the chat holds the
- * question back) and opens the "out of wishes" pop-up; buying adds three more. Kept in this browser
- * only. No real payment happens.
+ * a failed, cancelled or refused one doesn't. With none left, `canAsk()` returns false (the chat
+ * holds the question back) and opens the "out of wishes" pop-up; buying adds three more. Kept in this
+ * browser only, and no real payment happens: a demo, not metering. Anyone can reset it, so real
+ * limits would have to be counted and enforced per user on the proxy's /chat route.
  */
 export function useWishes() {
   const [wishes, setWishes] = useState(load);
@@ -38,7 +40,8 @@ export function useWishes() {
     setAsking(true);
     return false;
   }, []);
-  const spend = useCallback(() => {
+  const spend = useCallback((_question: string, response: ChatResponse) => {
+    if (response.refused) return; // only the fixed refusal reply: no answer was given
     current.current = Math.max(0, current.current - 1);
     setWishes(current.current);
   }, []);

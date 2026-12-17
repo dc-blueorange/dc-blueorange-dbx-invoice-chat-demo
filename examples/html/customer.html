@@ -93,9 +93,10 @@
   </template>
 
   <script>
-    // Wishes: three to start; each answered question uses one (a failed or cancelled one doesn't).
-    // With none left, the question is held back (it stays in the box) and the pop-up offers three
-    // more. Kept in this browser only.
+    // Wishes: three to start; each answered question uses one (a failed, cancelled or refused one
+    // doesn't). With none left, the question is held back (it stays in the box) and the pop-up offers
+    // three more. Kept in this browser only: a demo, not metering. Anyone can reset it, so real limits
+    // would have to be counted and enforced per user on the proxy's /chat route.
     (() => {
       const KEY = 'dbx-demo-wishes';
       const PACK = 3;
@@ -130,7 +131,8 @@
           dialog.showModal();
         }
       });
-      chat.addEventListener('dbx-chat-answer', () => {
+      chat.addEventListener('dbx-chat-answer', (e) => {
+        if (e.detail.response.refused) return; // only the fixed refusal reply: no answer was given
         wishes = Math.max(0, wishes - 1);
         save();
       });
