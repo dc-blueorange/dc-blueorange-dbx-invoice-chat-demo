@@ -138,7 +138,7 @@ Every element accepts `endpoint`, `heading`, `theme` (`light`, `dark` or `auto`)
 
 **Formats:** `auto`, `number`, `integer`, `currency`, `percent`, `date`, `text`.
 
-**Events:** `dbx-load`, `dbx-error`, `dbx-row-click`, `dbx-invoice-select` (with `detail = { invoiceId, invoice }`), `dbx-change` (picker, `detail = { value, label }`) and `dbx-chat-answer` (with `detail = { question, response }`).
+**Events:** `dbx-load`, `dbx-error`, `dbx-row-click`, `dbx-invoice-select` (with `detail = { invoiceId, invoice }`), `dbx-change` (picker, `detail = { value, label }`) `dbx-chat-ask` (cancelable, fired just before a question is sent, with `detail = { question }`; `preventDefault()` holds it back and leaves it in the box) and `dbx-chat-answer` (with `detail = { question, response }`).
 
 **Theming:** set CSS custom properties on the element or on an ancestor: `--dbx-accent`, `--dbx-accent-ink` (text on the accent colour, default `#fff`), `--dbx-series-1`, `--dbx-surface`, `--dbx-subtle`, `--dbx-text`, `--dbx-muted`, `--dbx-border`, `--dbx-grid`, `--dbx-radius`, `--dbx-button-radius` (default `6px`; `999px` for pill buttons), `--dbx-button-transform` (e.g. `uppercase`), `--dbx-font`, `--dbx-good`, `--dbx-warning`, `--dbx-critical` and `--dbx-table-max-height`.
 
@@ -147,7 +147,7 @@ The React components take the same options as props. Wrap them in `<DbxProvider 
 - Hyphenated names become camelCase: `pageSize`, `orderBy`, `linesSource`.
 - `filters` is an array, `formats` is an object (`{ amount: 'currency' }`), and `orderBy` takes a string or an `OrderBy[]`.
 - `column-map` becomes `columns` and `line-column-map` becomes `lineColumns`, both objects.
-- `DbxChat` reads the components inside the same `DbxProvider` (there is no `scope`) and takes an `onAnswer(question, response)` callback. `useDbxSnapshots()` returns the visible snapshots and `useDbxChatData()` collects what a question would send; `useDbxSnapshot(snapshot, chatData?)` lets a custom component add its own, optionally with an async provider of more rows.
+- `DbxChat` reads the components inside the same `DbxProvider` (there is no `scope`) and takes an `onAnswer(question, response)` callback and an `onBeforeAsk(question)` callback (return `false` to hold the question back). `useDbxSnapshots()` returns the visible snapshots and `useDbxChatData()` collects what a question would send; `useDbxSnapshot(snapshot, chatData?)` lets a custom component add its own, optionally with an async provider of more rows.
 - `DbxPicker` takes `valueColumn`, `labelColumn`, a controlled `value` and `onChange(value, option)`.
 - On `DbxInvoiceList`, `selected` becomes `selectedId` plus an `onSelect(invoiceId, invoice)` callback. On `DbxInvoiceDetail`, `invoice-id` becomes `invoiceId` (there is no `for`; pass the selected id down).
 

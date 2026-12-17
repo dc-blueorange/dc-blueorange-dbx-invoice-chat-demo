@@ -250,6 +250,9 @@ export class DbxChat extends HTMLElementBase {
     if (!q || this.#pending || !this.#available) return;
     const client = this.#client();
     if (!client.chat) return;
+    // Let the page hold the question back (a usage limit, say): the question stays in the box.
+    const go = this.dispatchEvent(new CustomEvent('dbx-chat-ask', { detail: { question: q }, bubbles: true, composed: true, cancelable: true }));
+    if (!go) return;
     const history = this.#history;
     const controller = new AbortController();
     const generation = this.#generation;

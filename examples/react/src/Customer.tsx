@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { DbxChart, DbxChat, DbxInvoiceDetail, DbxInvoiceList, DbxKpi, DbxPicker, DbxTable, type Filter, type Scalar } from '@dbx-widgets/react';
+import { OutOfWishes, useWishes, WishMeter } from './wishes.js';
 
 function readCustomer(): string {
   return new URLSearchParams(location.search).get('customer') ?? '';
@@ -13,6 +14,7 @@ function customerValue(id: string): string | number {
 /** One customer (ship-to customer_id): balances, charts, every invoice and payment, and a chat about them. */
 export function CustomerView() {
   const [customer, setCustomer] = useState<string>(readCustomer);
+  const wishes = useWishes();
 
   const choose = (value: Scalar) => {
     const id = value === null ? '' : String(value);
@@ -37,8 +39,11 @@ export function CustomerView() {
       <section>
         {/* Tables send the rows they have loaded (at least 1,000, then "Fetch more rows"); one customer fits whole. */}
         {/* key: a new customer starts a new conversation (earlier answers were about another one). */}
-        <DbxChat key={customer || 'none'} heading="Ask about this customer" />
+        {/* A local demo of metered use: each question uses a wish; buying more is free and fake. */}
+        <WishMeter wishes={wishes.wishes} />
+        <DbxChat key={customer || 'none'} heading="Ask about this customer" onBeforeAsk={wishes.use} />
       </section>
+      <OutOfWishes open={wishes.asking} onBuy={wishes.buy} onDismiss={wishes.dismiss} />
     </>
   );
 }
