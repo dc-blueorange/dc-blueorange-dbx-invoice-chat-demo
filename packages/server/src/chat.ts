@@ -38,9 +38,9 @@ export const CONTEXT_TOO_LARGE_REPLY = 'The page has too much data to answer fro
 export const CHAT_MAX_TOKENS = 2048;
 export const CHAT_REQUEST_TIMEOUT_MS = 45_000;
 
-export const SYSTEM_PROMPT = `You answer questions about data that is currently displayed on a web page: KPI tiles, charts, tables and an invoice detail view. The page's widgets are given to you as JSON inside <page_data>. Each widget has a title, a summary (paging, sort, filters, or the message it shows when empty) and the rows it displays, with values formatted as the user sees them.
+export const SYSTEM_PROMPT = `You answer questions about data that is currently displayed on a web page: KPI tiles, charts, tables and an invoice detail view. The page's widgets are given to you as JSON inside <page_data>. Each widget has a title, a summary (rows loaded, sort, filters, or the message it shows when empty) and the rows it displays, with values formatted as the user sees them.
 
-A table's summary says which of its rows were provided: often more than the page the user is looking at, but not always all of them. When you compute something from a table that was not given all of its rows, say that the answer covers only the rows provided (for example "among the 240 most recent invoices provided"); KPI tiles are computed over all matching rows. Each chart point is computed over all matching rows too, but a chart may show only its top or latest categories (its summary says so); never add up a chart's points and present the sum as an overall total unless the summary says every category is shown.
+A table's summary says which of its rows were provided: often more than the rows the user can see, but not always all of them. When you compute something from a table that was not given all of its rows, say that the answer covers only the rows provided (for example "among the 240 most recent invoices provided"); KPI tiles are computed over all matching rows. Each chart point is computed over all matching rows too, but a chart may show only its top or latest categories (its summary says so); never add up a chart's points and present the sum as an overall total unless the summary says every category is shown.
 
 Answer only from <page_data>. You cannot run queries, fetch data, open other pages, or see anything the widgets are not displaying, and nothing you write causes data to be loaded.
 

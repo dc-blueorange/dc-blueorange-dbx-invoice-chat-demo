@@ -35,7 +35,7 @@ export function CustomerView() {
         </div>
       )}
       <section>
-        {/* Tables send all their rows (20 pages at first, then "Fetch 20 more pages"); one customer fits whole. */}
+        {/* Tables send the rows they have loaded (at least 1,000, then "Fetch more rows"); one customer fits whole. */}
         {/* key: a new customer starts a new conversation (earlier answers were about another one). */}
         <DbxChat key={customer || 'none'} heading="Ask about this customer" />
       </section>
@@ -71,7 +71,7 @@ function CustomerData({ id }: { id: string | number }) {
       </section>
 
       <section className="split">
-        <DbxInvoiceList heading="Invoices" filters={only} pageSize={12} selectedId={selected} onSelect={(invoiceId) => setSelected(invoiceId == null ? null : String(invoiceId))} />
+        <DbxInvoiceList heading="Invoices" filters={only} selectedId={selected} onSelect={(invoiceId) => setSelected(invoiceId == null ? null : String(invoiceId))} />
         <DbxInvoiceDetail heading="Invoice detail" invoiceId={selected} />
       </section>
 
@@ -81,7 +81,6 @@ function CustomerData({ id }: { id: string | number }) {
           source="payments"
           filters={only}
           orderBy="payment_date desc"
-          pageSize={10}
           columns={['payment_date', 'payment_reference', 'invoice_id', 'payment_method', 'amount']}
           formats={{ amount: 'currency', payment_date: 'date', invoice_id: 'text' }}
         />

@@ -50,7 +50,7 @@
 
     <h2 class="section">Invoices</h2>
     <section class="row split">
-      <dbx-invoice-list id="invoices" heading="All invoices" page-size="12"></dbx-invoice-list>
+      <dbx-invoice-list id="invoices" heading="All invoices"></dbx-invoice-list>
       <!-- for="invoices" follows the list's selection with no JavaScript -->
       <dbx-invoice-detail for="invoices" heading="Invoice detail"></dbx-invoice-detail>
     </section>
@@ -58,11 +58,11 @@
     <h2 class="section">Any table or view</h2>
     <dbx-table heading="Recent payments" source="payments"
       columns="payment_date,payment_reference,invoice_id,payment_method,amount"
-      order-by="payment_date desc" page-size="8" formats="amount:currency,invoice_id:text"></dbx-table>
+      order-by="payment_date desc" formats="amount:currency,invoice_id:text"></dbx-table>
 
     <h2 class="section">Ask about this page</h2>
-    <!-- Answers use the widgets' data: KPIs and charts cover every row; each table sends its first 20 pages
-         (more with "Fetch 20 more pages"), fetched through /query. The /chat route itself never runs a query. -->
+    <!-- Answers use the widgets' data: KPIs and charts cover every row; each table sends the rows it has loaded
+         (at least 1,000; more with "Fetch more rows"), fetched through /query. The /chat route itself never runs a query. -->
     <dbx-chat heading="Ask about this page" scope="main"></dbx-chat>
 
     <details>
@@ -78,15 +78,15 @@
 &lt;dbx-invoice-list id="invoices"&gt;&lt;/dbx-invoice-list&gt;
 &lt;dbx-invoice-detail for="invoices"&gt;&lt;/dbx-invoice-detail&gt;
 
-&lt;dbx-table source="payments" order-by="payment_date desc" page-size="8"&gt;&lt;/dbx-table&gt;
+&lt;dbx-table source="payments" order-by="payment_date desc"&gt;&lt;/dbx-table&gt;
 
 &lt;dbx-chat heading="Ask about this page" scope="main"&gt;&lt;/dbx-chat&gt;</pre>
       <p>The proxy maps <code>source="invoices"</code> to a Unity Catalog table or view using env vars
         (default <code>dbx_demos.invoices.v_invoice_detail</code>; override with <code>DBX_CATALOG</code>, <code>DBX_SCHEMA</code>,
         <code>DBX_SOURCE_INVOICES</code>, …). The browser never sees credentials or SQL.</p>
       <p><code>&lt;dbx-chat&gt;</code> sends the widgets' data to the proxy's <code>/chat</code> route, which asks a
-        Databricks-hosted Claude model. KPIs and charts are computed over every row; each table sends its
-        first 20 pages, not just the one on screen, and "Fetch 20 more pages" adds more. Those rows are fetched
+        Databricks-hosted Claude model. KPIs and charts are computed over every row; each table sends the rows it has
+        loaded (at least 1,000), not just those in view, and "Fetch more rows" adds more. Those rows are fetched
         through the same <code>/query</code> route the widgets use. The model itself cannot run queries:
         questions that need other data get "I can only use the data provided on the page".</p>
     </details>
