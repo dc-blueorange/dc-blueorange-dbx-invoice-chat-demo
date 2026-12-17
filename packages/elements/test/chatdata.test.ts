@@ -233,6 +233,35 @@ describe('third review fixes', () => {
   });
 });
 
+describe('fourth review fixes', () => {
+  it('a table reports nothing to the chat while it reloads, so old rows never go out under new filters', async () => {
+    let release!: () => void;
+    let gate: Promise<void> | null = null;
+    installFetch(async (spec: QuerySpec) => {
+      if (gate) await gate;
+      const customer = spec.filters?.find((f) => f.column === 'customer_id')?.value ?? 'A';
+      if (spec.aggregates) return result([['n', 'LONG']], [[3]]);
+      return result([['payment_id', 'LONG'], ['customer', 'STRING']], [1, 2, 3].slice(spec.offset ?? 0, (spec.offset ?? 0) + (spec.limit ?? 3)).map((i) => [i, `${customer}`]));
+    });
+    const table = await mount('dbx-table', { heading: 'Payments', source: 'payments', 'page-size': '10', filters: '[{"column":"customer_id","op":"=","value":"A"}]' });
+    expect(table.snapshot()?.rows[0]).toEqual(['1', 'A']);
+    gate = new Promise((r) => (release = () => r()));
+    table.setAttribute('filters', '[{"column":"customer_id","op":"=","value":"B"}]');
+    // Pending (scheduled) and then in flight: nothing is reported.
+    expect(table.snapshot()).toBeNull();
+    await flush();
+    expect(table.snapshot()).toBeNull();
+    const { client, chat } = chatClient();
+    const el = await mountChat(client);
+    await el.ask('whose payments?');
+    expect(chat.mock.calls[0]![0].context.some((s) => s.title?.startsWith('Payments'))).toBe(false);
+    gate = null;
+    release();
+    await flush();
+    expect(table.snapshot()?.rows[0]).toEqual(['1', 'B']);
+  });
+});
+
 describe('<dbx-picker>', () => {
   const customers = (n: number) =>
     installFetch((spec) => {

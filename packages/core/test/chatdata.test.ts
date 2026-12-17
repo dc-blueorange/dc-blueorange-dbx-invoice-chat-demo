@@ -124,7 +124,7 @@ describe('tableChatData', () => {
 
   it('says all rows were provided when complete', () => {
     const d = tableChatData({ ...base, page: 0, rows: [['a'], ['b']], total: 2, hasMore: false, filters: [{ column: 'customer_id', op: '=', value: 7 }] });
-    expect(d.snapshot.summary).toBe('All 2 rows provided. On screen: page 1 (rows 1–12). Sorted by Invoice date descending. Filtered: customer_id = 7.');
+    expect(d.snapshot.summary).toBe('All 2 rows provided. On screen: page 1 (rows 1–2). Sorted by Invoice date descending. Filtered: customer_id = 7.');
     expect(d.coverage).toMatchObject({ complete: true, total: 2 });
   });
 
@@ -239,7 +239,7 @@ describe('review fixes', () => {
     expect(visiblePageBeyondChatRows(165, 12)).toBe(false);
     expect(visiblePageBeyondChatRows(166, 12)).toBe(true);
     const d = tableChatData({ widget: 'dbx-table', columns: ['a'], rows: [['a'], ['b']], total: 2, hasMore: false, page: 0, pageSize: 12 });
-    expect(d.snapshot.summary).toBe('All 2 rows provided. On screen: page 1 (rows 1–12).');
+    expect(d.snapshot.summary).toBe('All 2 rows provided. On screen: page 1 (rows 1–2).');
   });
 
   it('chartLimitNote says when a chart may not show every category', () => {
@@ -343,5 +343,15 @@ describe('third review fixes', () => {
     };
     await new TableRowCache().get(query, { source: 't' }, null, 5);
     expect(calls.find((c) => !c.aggregates && c.offset !== undefined)!.orderBy).toEqual([{ column: 'id', dir: 'asc' }]);
+  });
+});
+
+describe('fourth review fixes', () => {
+  it('a short last page is described by the rows actually on screen', () => {
+    const rows = Array.from({ length: 23 }, (_, i) => [`P-${i}`]);
+    const withVisible = tableChatData({ widget: 'dbx-table', title: 'Payments', columns: ['a'], rows, total: 23, hasMore: false, page: 2, pageSize: 10, visibleRows: rows.slice(20) });
+    expect(withVisible.snapshot.summary).toBe('All 23 rows provided. On screen: page 3 (rows 21–23).');
+    const without = tableChatData({ widget: 'dbx-table', title: 'Payments', columns: ['a'], rows, total: 23, hasMore: false, page: 2, pageSize: 10 });
+    expect(without.snapshot.summary).toBe('All 23 rows provided. On screen: page 3 (rows 21–23).');
   });
 });

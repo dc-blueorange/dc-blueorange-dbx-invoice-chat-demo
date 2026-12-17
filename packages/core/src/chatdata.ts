@@ -199,7 +199,9 @@ export function tableChatData(opts: {
       );
     if (all && !matches) parts.push(`The rows on screen (page ${opts.page + 1}) are listed separately as "${onScreenTitle}".`);
     else if (all) {
-      const last = first + pageSize;
+      // The rows actually on screen: a last page can be short.
+      const shown = visible ? visible.length : Math.max(1, Math.min(pageSize, opts.hasMore ? pageSize : all - first));
+      const last = first + shown;
       parts.push(`On screen: page ${opts.page + 1} (rows ${fmtInt(first + 1)}–${fmtInt(last)})${more && n && last > n ? ', not all of which were provided' : ''}.`);
     }
     if (opts.sort) parts.push(`Sorted by ${label(opts.sort.column)} ${opts.sort.dir === 'desc' ? 'descending' : 'ascending'}.`);
