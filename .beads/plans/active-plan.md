@@ -1,75 +1,75 @@
 ---
 status: complete
-user-approved: true (user: "yes", 2026-12-16)
-title: Customer page, and chat that reads up to 20 pages per table (with "fetch more")
-tracks: dbxw-2pf (BEADS epic), branch feat/customer-page (stacked on feat/dbx-chat / PR #4)
+user-approved: true (user: "yes, go ahead", 2026-12-17)
+title: Convert all lists to infinite scrollers
+tracks: dbxw-c0j (BEADS epic), branch feat/infinite-scroll (from main 8609494)
 ---
 
-# Plan: customer page + chat over many pages
+# Plan: infinite-scrolling tables
 
 ## User request
-"add a second page with a customer filter that shows detailed data for only one customer. include the chat
-widget. on this page AND the original, don't just query one or two pages of data, get and use all of it"
+"convert all lists to infinite scrollers"
 
 Decisions already made by the user:
-- **How much data the chat gets:** "send more pages then, like 20 instead of 2, and when there are more, offer
-  the option to fetch them". No query tool; the /chat route still never runs queries.
-- **Customer key:** ship-to customer (`customer_id`).
-- **Pages:** HTML and React examples.
-- **Process:** beads epic + this plan, approved by the user; tests and a code review at the end.
+- **Pager:** replace it. No Prev/Next and no page numbers anywhere; `page-size` / `pageSize` becomes the batch size.
+- **Where it scrolls:** inside the card. Use the existing 480px `.scroll` area (sticky header, `--dbx-table-max-height`).
+- **Process:** complex, lighter. This means a beads epic, this plan, tests, screenshots and a PR.
 
-## Verified facts (live, `pnpm dev:live` proxy, 2026-12-16)
-- Row counts: invoices 70,510 · invoice_lines 228,265 · payments 68,022 · customers 663 · ar_aging 251 · monthly_sales 42.
-- Invoices per `customer_id`: at most 144. (Per bill-to head office: ~22k, which is why we key on `customer_id`.)
-- `invoices`, `payments` both carry `customer_id`; `invoice_lines` does not (reached per invoice via the detail).
-- Server caps one query at `maxRows` = 1000 rows.
+## Lists affected
+`<dbx-table>` and `<dbx-invoice-list>` (elements), and `DbxTable` and `DbxInvoiceList` (React). The demos use them for:
+- All invoices
+- Recent payments
+- Customer details (a single row, so nothing changes visibly)
+- Invoices
+- Payments
 
-## What "pages" means today, and what changes
-KPIs and charts already aggregate over every row; only the **paged tables** (`dbx-invoice-list`/`DbxInvoiceList`,
-`dbx-table`/`DbxTable`) send just the one visible page (12 or 8 rows) to the chat.
-
-New behaviour for paged tables:
-1. When a question is asked, each paged table supplies **its first 20 pages** of rows (same filters and sort as
-   on screen: 20 × page size, e.g. 240 invoices, 160 payments), plus whether more rows exist and the total count.
-   Fetched through the normal `/query` route in chunks of ≤ 1000 rows, cached per filter/sort, so a follow-up
-   question doesn't re-query. The visible page is unchanged.
-2. If any table has more rows, the chat foot says e.g. *"Answers use 240 of 70,510 invoices and 160 of 68,022
-   payments."* with a **Fetch 20 more pages** button. Each click extends every truncated table by 20 pages for
-   the following questions. When everything is included, the button disappears.
-3. Snapshot summaries state the coverage ("Rows 1–240 of 70,510, sorted by …"), so the model says when a
-   question needs rows it wasn't given (the existing page-only reply).
-4. Chat limits raised so this fits: rows per widget 200 → 2,000; context budget 200 KB → 400 KB (request
-   500 KB). `limitSnapshots` still trims to the budget, and the foot note reports trimmed counts honestly.
-   **To verify live** with `pnpm chat:eval` that 400 KB stays inside the model's context window; lower it if not.
-
-## Customer page
-- **HTML:** new `examples/html/customer.html` (served and deployed alongside `index.html`), nav links on both.
-- **React:** example gets two views ("Receivables" / "Customer") switched by `?view=customer` (no router dependency).
-- **Customer picker:** new widget `<dbx-picker>` / `DbxPicker` — a searchable select over a source
-  (`source="customers" value="customer_id" label="customer_name"`), loads all 663 options, emits `dbx-change`
-  / `onChange`. Selected customer kept in the URL (`?customer=123`) so the page can be linked/reloaded.
-- **Content for the selected customer** (all filtered by `customer_id`):
-  - Customer facts (name, territory, terms, credit limit) from `customers`.
-  - KPIs: open balance, overdue balance, invoice count, total invoiced.
-  - Chart: balance by aging bucket.
-  - Invoice list (all ≤ 144 invoices reach the chat — 20 pages × 12 covers them) + invoice detail.
-  - Payments table for the customer.
-  - Chat scoped to the page.
-- With no customer chosen, widgets show "Choose a customer"; the chat says there's no customer data yet.
+## Design
+1. **One row source per table.** The list's rows come from the `TableRowCache` that the chat already uses. Batches are LIMIT/OFFSET queries with the cache's total order (sort plus tie-breakers), so rows that tie on the sort are never repeated or skipped at batch edges. The rows on screen are then always rows 1..N of what the chat gets, so the chat context gets simpler (below).
+2. **State.** `TableState` becomes `{ sort }`, plus the loaded-row count kept inside the widget. `TableView` drops `page` and `hasPrev` and gains `total`. A sort change, new config, `refresh()` or new client starts again from the top and scrolls the list back to the top.
+3. **Loading more.**
+   - An `IntersectionObserver` watches a sentinel at the end of the scroll area (root is the scroll area, with a 200px margin) and loads the next batch.
+   - A short list that doesn't fill the area keeps loading until it does.
+   - A footer under the table shows "Showing 75 of 1,138", with "Loading…" while a batch is in flight.
+   - A visible **Load more** button stays as the keyboard, screen-reader and no-observer fallback.
+   - One load runs at a time. A failed batch shows an inline error with Retry, and the rows already shown stay.
+4. **First paint.** The cache's 1-row column-type probe adds one round trip before the first rows. To keep that cost low:
+   - Column types are remembered per source, columns and client, so sorting doesn't probe again.
+   - The COUNT runs in parallel, as it does now.
+5. **Rendering.**
+   - Elements append new `<tr>`s instead of re-rendering the table, so scroll position and focus survive.
+   - React renders keyed rows.
+   - There's no virtualization. The default batch size goes from 25 to 50, and the list stops growing at 5,000 rows with a note ("Showing the first 5,000 rows. Filter or sort to see others."), which keeps the DOM bounded.
+6. **Server row limit / single-query mode** (unsortable columns): each batch re-queries from the top with `limit = loaded + batch`. When the server's 1,000-row limit stops it, the footer says so and loading stops. The old "truncated" notice is reused.
+7. **Chat.**
+   - A table sends its first `max(pages × batch, loaded)` rows, capped at 2,000. "Fetch 20 more pages" becomes "Fetch more rows".
+   - The rows on screen are a prefix of what's sent, so the separate "(on screen)" entry and its tie-order check go away for these lists. `onScreen` / `onScreenDiffers` / `visibleEnd` / `visiblePageBeyondChatRows` / page wording are removed.
+   - When more rows are loaded than the 2,000-row cap, the rows currently in view (from the scroll position) are sent as the on-screen entry. That keeps "what about this row?" working deep in a list.
+   - The summaries say "Rows 1–N of T provided … The list on screen has loaded rows 1–M."
+8. **Selection** (`dbx-invoice-list` `selected` / React `selectedId`) works across appended rows.
+9. **Public API changes** (documented in README and docs/configuration.md):
+   - `tableState` no longer has `page`.
+   - `page-size` means batch size.
+   - The pager's `part="pager"` is replaced by `part="footer"`.
+   - The `.dbx-pager` class is gone.
+   - `PagedTable` is internal, so no change there.
 
 ## Work units
-1. **core:** chat-data API (`ChatDataRequest { pages }`, paged fetch helper with chunking + cache key, coverage
-   summary text, new limits). Unit tests.
-2. **elements:** async `chatData()` on paged tables; `<dbx-chat>` collects asynchronously, shows coverage +
-   Fetch more; `<dbx-picker>`. Tests.
-3. **react:** registry stores async providers; `PagedTable` provides 20-page data; `DbxChat` coverage + Fetch
-   more; `DbxPicker`. Tests.
-4. **pages:** `customer.html`, nav, React views; build-app copies both pages. Docs (README, configuration.md,
-   page "How this page is built" text).
-5. **verify:** full test/typecheck/build; live check against `dbx_demos.invoices` (both pages, chat answers
-   across >1 page, Fetch more); `pnpm chat:eval`; code review; push and open PR.
+1. **Core** (`viewmodel.ts`, `chatdata.ts`):
+   - New list state and view.
+   - Cache: `peek`-style access to rows already loaded, type memo.
+   - Chat data simplification.
+   - Tests updated and added: batch edges with ties, single-query mode, cap, coverage text.
+2. **Elements** (`table.ts`, `invoice-list.ts`, `render-table.ts`, `chat.ts`, `styles.ts`):
+   - Sentinel, observer, footer, append, retry, scroll-to-top on sort.
+   - Tests in jsdom with a stubbed `IntersectionObserver` and the Load more button.
+3. **React** (`DbxTable.tsx`, `invoices.tsx`, `DataTable.tsx`, `DbxChat.tsx`, `styles.ts`): same behaviour, plus tests.
+4. **Demos and docs:**
+   - Set batch sizes in the HTML and React demos.
+   - Update the README and docs/configuration.md.
+   - Playwright check against the live proxy: scroll the invoices list to load 3+ batches, check there are no duplicate invoice numbers, sort resets to the top, the chat answers with the loaded rows, phone and dark mode.
 
-## Out of scope
-- A chat query tool / letting /chat run SQL (user chose more pages instead).
-- Bill-to (head office) view.
-- Invoice lines across all of a customer's invoices (one invoice's lines via the detail, as today).
+## Done when
+- No pager markup or page wording remains (`grep -ri "prev\b\|next ›\|page [0-9]"` in src is clean).
+- Scrolling loads batches with no duplicate or missing rows (live check on 70k invoices).
+- `pnpm typecheck`, `pnpm build` and `pnpm -r test` are green.
+- The PR to main is opened.

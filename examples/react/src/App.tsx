@@ -87,7 +87,6 @@ function Receivables() {
         <DbxInvoiceList
           heading={status ? `${status} invoices` : 'All invoices'}
           status={status || undefined}
-          pageSize={12}
           selectedId={selected}
           onSelect={(id) => setSelected(id == null ? null : String(id))}
         />
@@ -99,14 +98,13 @@ function Receivables() {
           heading="Recent payments"
           source="payments"
           orderBy="payment_date desc"
-          pageSize={8}
           columns={['payment_date', 'payment_reference', 'invoice_id', 'payment_method', 'amount']}
           formats={{ amount: 'currency', payment_date: 'date', invoice_id: 'text' }}
         />
       </section>
 
       <section>
-        {/* KPIs and charts cover every row; tables send their first 20 pages ("Fetch 20 more pages" adds more).
+        {/* KPIs and charts cover every row; tables send their loaded rows (at least 1,000; "Fetch more rows" adds more).
             The chat route itself never runs a query. */}
         <DbxChat heading="Ask about this page" />
       </section>

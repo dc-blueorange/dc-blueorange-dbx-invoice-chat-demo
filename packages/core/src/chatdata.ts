@@ -4,15 +4,17 @@ import { isIdentifier } from './validate.js';
 import { DEFAULT_PAGE_SIZE, tableSpec, type TableConfig } from './viewmodel.js';
 
 /**
- * Data the chat sends beyond the visible page.
+ * Data the chat sends beyond the rows on screen.
  *
- * A paged table shows one page, but answers should not be limited to it: when a question is asked,
- * each paged table supplies its first `pages` pages (same filters and sort as on screen), fetched
- * through the normal query route in chunks and cached, so follow-up questions don't re-query.
- * The /chat route itself still never runs a query.
+ * A list loads rows as it scrolls, but answers should not be limited to what was scrolled through:
+ * when a question is asked, each list supplies at least its first `pages` batches of rows (same
+ * filters and sort as on screen), fetched through the normal query route in chunks and cached, so
+ * follow-up questions don't re-query. The list itself shows rows from the same cache, so the rows on
+ * screen are normally the first rows provided; `tableChatData` checks, since a reset cache (a new
+ * client) can refetch them differently. The /chat route itself still never runs a query.
  */
 
-/** Pages each paged table sends to the chat at first, and how many more each "fetch more" adds. */
+/** Batches each list sends to the chat at first, and how many more each "fetch more" adds. */
 export const CHAT_PAGES = 20;
 /** Rows per query when fetching chat data (kept under the server's default 1,000-row cap). */
 export const CHAT_FETCH_CHUNK = 500;
@@ -29,30 +31,25 @@ export interface ChatCoverage {
   complete: boolean;
   /** True when rows were dropped to fit the request budget (fetching more would not help). */
   trimmed?: boolean;
-  /** True when fetching the rows failed and only the page on screen was sent ("fetch more" retries). */
+  /** True when fetching the rows failed and only the rows on screen were sent ("fetch more" retries). */
   failed?: boolean;
-  /** True when the server's row limit stopped the fetch (fetching more would not help). */
-  capped?: boolean;
+  /** True when the rows came from several queries over an order that isn't unique, so a few may be missing. */
+  approximate?: boolean;
 }
 
 /** What one widget contributes to a chat question. */
 export interface ChatData {
   snapshot: WidgetSnapshot;
-  /** Set by paged tables. */
+  /** Set by lists. */
   coverage?: ChatCoverage;
   /**
    * The summary for when only the first `rows` rows are kept (after trimming to the budget), and
    * whether the `onScreen` entry is sent alongside.
    */
   summaryFor?: (rows: number, onScreenListed: boolean) => string;
-  /** The rows on screen, exactly as displayed, for sending as their own entry when needed. */
+  /** The rows scrolled into view, exactly as displayed, for sending as their own entry when needed. */
   onScreen?: WidgetSnapshot;
-  /**
-   * True when the rows on screen differ from the matching slice of `snapshot.rows` (rows that tie on
-   * the sort can come back in another order), so `onScreen` is sent whenever there is room.
-   */
-  onScreenDiffers?: boolean;
-  /** Rows of `snapshot.rows` needed to cover the page on screen; if trimming keeps fewer, `onScreen` is sent. */
+  /** Rows of `snapshot.rows` needed to cover the rows in view; if trimming keeps fewer, `onScreen` is sent. */
   visibleEnd?: number;
 }
 
@@ -65,8 +62,11 @@ export interface TableRows {
   total: number | null;
   /** More rows exist beyond `rows`. */
   hasMore: boolean;
-  /** The server's row limit stopped the fetch short of the rows asked for, so asking for more won't help. */
-  capped?: boolean;
+  /**
+   * `rows` span chunk edges over an order that isn't total: rows that tie on every sortable column
+   * may have been skipped at an edge.
+   */
+  approximate?: boolean;
 }
 
 /**
@@ -75,112 +75,215 @@ export interface TableRows {
  */
 const SORTABLE = /^(TINYINT|SMALLINT|INT|INTEGER|BIGINT|LONG|SHORT|BYTE|FLOAT|DOUBLE|REAL|DECIMAL|DEC|NUMERIC|STRING|VARCHAR|CHAR|BOOLEAN|DATE|TIMESTAMP|TIMESTAMP_NTZ|TIMESTAMP_LTZ)(?![A-Z_])/i;
 
+/** The rows fetched for one query (source, columns, filters and sort) since the last reset. */
+interface RowState {
+  key: string;
+  order: OrderBy[] | undefined;
+  columns: ColumnInfo[];
+  rows: Scalar[][];
+  done: boolean;
+  total: number | null;
+  totalKnown: boolean;
+  /** The order may not be total (a column couldn't be a tie-breaker), so chunk edges can repeat or skip rows. */
+  loose: boolean;
+  /** Rows after the first chunk (exact up to here even when the order is loose); null before it. */
+  firstEdge: number | null;
+  /** Calls for this query run one at a time, so overlapping requests never interleave appends. */
+  queue: Promise<unknown>;
+}
+
+/** Which columns can be tie-breakers, learned from a one-row probe. */
+interface ColumnTypes {
+  sortable: string[];
+  allSortable: boolean;
+}
+
 /**
- * A table's rows from the top, for the chat: fetched in chunks of `CHAT_FETCH_CHUNK`, kept between
- * questions, and extended (not re-fetched) when more are asked for. A different source, columns,
- * filters or sort, or a `reset()` (the table reloaded), starts over.
+ * A table's rows from the top, for a scrolling list and the chat: fetched in chunks of at most
+ * `CHAT_FETCH_CHUNK`, kept between calls, and extended (not re-fetched) when more are asked for. A
+ * different source, columns, filters or sort, or a `reset()` (the table reloaded), starts over.
  *
  * Chunks are separate LIMIT/OFFSET queries, so the sort is made total: after the table's own sort,
  * every other column is added as a tie-breaker. Otherwise rows that tie on the sort column could be
  * returned in a different order by each query, and chunk edges would repeat or skip rows.
  *
  * When a column can't be a tie-breaker (a type that doesn't sort, or a name the query validator
- * rejects), the order may not be total, so chunks could still repeat or skip rows. Such a table is
- * fetched in a single query from the top each time instead (one result has one order), up to the
- * server's row limit; `capped` reports when that limit stopped it.
+ * rejects), the order may not be total. Rows then still only ever get appended (rows already shown
+ * never move), but rows that tie on every sortable column can be repeated or skipped at a chunk edge
+ * (re-querying from the top on every batch would not prevent that either: each result can order
+ * ties differently). Such rows are kept as returned, since a repeat can't be told apart from rows
+ * that are genuinely identical; the result is marked `approximate` once it spans a chunk edge.
+ *
+ * Calls for the same query are serialised one chunk at a time: a long fetch (the chat's rows) queues
+ * each chunk behind whatever is already waiting, so a list's next batch never waits for all of it.
+ * A call for another query (the list re-sorted) starts at once on its own state.
  */
 export class TableRowCache {
   #epoch = 0;
-  #key: string | undefined;
-  #order: OrderBy[] | undefined;
-  #columns: ColumnInfo[] = [];
-  #rows: Scalar[][] = [];
-  #done = false;
-  #total: number | null = null;
-  #totalKnown = false;
-  /** Fetch with one query from the top (the order can't be made total, so chunks could overlap). */
-  #single = false;
-  /** The server's row limit cut a single-query fetch short. */
-  #capped = false;
-  /** Calls run one at a time, so overlapping requests (prefetch + question) never interleave appends. */
-  #queue: Promise<unknown> = Promise.resolve();
+  #state: RowState | undefined;
+  /** Column types, kept across sorts (same source, columns and epoch). */
+  #types = new Map<string, Shared<ColumnTypes>>();
+  /** Row counts, kept across sorts (same source, filters and epoch): sorting can't change them. */
+  #counts = new Map<string, Shared<number | null>>();
 
-  /** Forget the cached rows (call when the table reloads: refresh, new client or endpoint). */
+  /** Forget the cached rows and column types (call when the table reloads: refresh, new client or endpoint). */
   reset(): void {
     this.#epoch++;
+    this.#types.clear();
+    this.#counts.clear();
   }
 
   get(query: QueryFn, cfg: TableConfig, sort: OrderBy | null, count: number, signal?: AbortSignal): Promise<TableRows> {
-    const run = this.#queue.catch(() => undefined).then(() => this.#get(query, cfg, sort, count, signal));
-    this.#queue = run;
-    return run;
+    const base = tableSpec(cfg, { sort });
+    const key = `${this.#epoch}|${JSON.stringify(base)}`;
+    if (this.#state?.key !== key) {
+      this.#state = { key, order: undefined, columns: [], rows: [], done: false, total: null, totalKnown: false, loose: false, firstEdge: null, queue: Promise.resolve() };
+    }
+    const state = this.#state;
+    // A failed count is retried once per call, not before every chunk of it.
+    const call = { counted: false };
+    // One chunk per turn in the queue; a call that needs more rows queues again.
+    const step = (): Promise<TableRows> => {
+      const run = state.queue.catch(() => undefined).then(() => this.#get(state, query, base, count, call, signal));
+      state.queue = run;
+      return run.then((got) => got ?? step());
+    };
+    return step();
   }
 
-  async #get(query: QueryFn, cfg: TableConfig, sort: OrderBy | null, count: number, signal?: AbortSignal): Promise<TableRows> {
+  /**
+   * The column types for `base` (one probe per source, columns and epoch; a failed probe is retried).
+   * Shared by every caller (see `share`).
+   */
+  #columnTypes(query: QueryFn, base: QuerySpec, signal?: AbortSignal): Promise<ColumnTypes> {
+    const key = `${this.#epoch}|${JSON.stringify([base.source, base.select ?? null])}`;
+    return share(this.#types, key, signal, (s) =>
+      query({ ...base, limit: 1 }, { signal: s }).then((res) => {
+        // Only names the query validator accepts (a column like "Amount USD" would fail every chunk).
+        const sortable = res.columns.filter((c) => SORTABLE.test(c.type.trim()) && isIdentifier(c.name)).map((c) => c.name);
+        return { sortable, allSortable: sortable.length === res.columns.length };
+      }),
+    );
+  }
+
+  /**
+   * COUNT(*) for `base`'s source and filters, shared by every sort of them (one per epoch; see
+   * `share`). A failed count (null) is forgotten, so a later call retries it.
+   */
+  #total(query: QueryFn, base: QuerySpec, signal?: AbortSignal): Promise<number | null> {
+    const key = `${this.#epoch}|${JSON.stringify([base.source, base.filters ?? null])}`;
+    return share(this.#counts, key, signal, (s) => countRows(query, base, s), (n) => n !== null);
+  }
+
+  /** Fetch at most one chunk toward `count` rows; null when another chunk is needed. */
+  async #get(st: RowState, query: QueryFn, base: QuerySpec, count: number, call: { counted: boolean }, signal?: AbortSignal): Promise<TableRows | null> {
     signal?.throwIfAborted();
-    const base = tableSpec(cfg, { sort, page: 0 });
-    delete base.limit;
-    delete base.offset;
-    const key = `${this.#epoch}|${JSON.stringify(base)}`;
-    if (key !== this.#key) {
-      this.#key = key;
-      this.#order = undefined;
-      this.#columns = [];
-      this.#rows = [];
-      this.#done = false;
-      this.#total = null;
-      this.#totalKnown = false;
-      this.#single = false;
-      this.#capped = false;
-    }
-    const totalPromise = this.#totalKnown ? null : countRows(query, base, signal);
+    // Started first so it runs alongside the probe and the rows query.
+    const totalPromise = st.totalKnown || call.counted ? null : this.#total(query, base, signal);
+    call.counted = true;
     totalPromise?.catch(() => undefined); // awaited below; don't report it unhandled if a row fetch throws first
-    if (!this.#order && !this.#done && this.#rows.length <= count) {
-      // Learn the column types (one row) to build the tie-breakers: unsortable types (MAP, VARIANT, …)
-      // must stay out of ORDER BY whether or not the table lists its columns.
-      const columns = (await query({ ...base, limit: 1 }, { signal })).columns;
+    if (!st.order && !st.done && st.rows.length <= count) {
+      // Learn the column types to build the tie-breakers: unsortable types (MAP, VARIANT, …) must stay
+      // out of ORDER BY whether or not the table lists its columns.
+      const types = await this.#columnTypes(query, base, signal);
       signal?.throwIfAborted();
-      // Only names the query validator accepts (a column like "Amount USD" would fail every chunk).
-      const names = columns.filter((c) => SORTABLE.test(c.type.trim()) && isIdentifier(c.name)).map((c) => c.name);
       const sorted = base.orderBy ?? [];
-      const ties = names.filter((n) => !sorted.some((o) => o.column === n)).map((column) => ({ column, dir: 'asc' as const }));
-      this.#order = [...sorted, ...ties].slice(0, 100);
+      const ties = types.sortable.filter((n) => !sorted.some((o) => o.column === n)).map((column) => ({ column, dir: 'asc' as const }));
+      st.order = [...sorted, ...ties].slice(0, 100);
       // A column left out of the tie-breakers may be all that tells two rows apart.
-      this.#single = names.length < columns.length || sorted.length + ties.length > 100;
+      st.loose = !types.allSortable || sorted.length + ties.length > 100;
     }
-    if (this.#single && !this.#done && !this.#capped && this.#rows.length <= count) {
-      // One query from the top, replacing what was fetched before.
-      const limit = count + 1;
-      const res = await query({ ...base, ...(this.#order?.length ? { orderBy: this.#order } : {}), limit }, { signal });
-      signal?.throwIfAborted();
-      this.#columns = res.columns;
-      this.#rows = res.rows;
-      if (res.truncated && res.rows.length < limit) this.#capped = true;
-      else if (res.rows.length < limit) this.#done = true;
-    }
-    while (!this.#single && !this.#done && this.#rows.length <= count) {
+    const orderBy = st.order?.length ? { orderBy: st.order } : {};
+    if (!st.done && st.rows.length <= count) {
       // One row beyond `count` tells whether more exist.
-      const limit = Math.min(CHAT_FETCH_CHUNK, count + 1 - this.#rows.length);
-      const res = await query({ ...base, ...(this.#order?.length ? { orderBy: this.#order } : {}), limit, offset: this.#rows.length }, { signal });
+      const limit = Math.min(CHAT_FETCH_CHUNK, count + 1 - st.rows.length);
+      const res = await query({ ...base, ...orderBy, limit, offset: st.rows.length }, { signal });
       signal?.throwIfAborted();
-      this.#columns = res.columns;
-      this.#rows.push(...res.rows);
-      if (res.rows.length === 0 || (res.rows.length < limit && !res.truncated)) this.#done = true;
+      st.columns = res.columns;
+      st.rows.push(...res.rows);
+      st.firstEdge ??= st.rows.length;
+      if (res.rows.length === 0 || (res.rows.length < limit && !res.truncated)) st.done = true;
     }
     if (totalPromise) {
-      this.#total = await totalPromise;
+      st.total = await totalPromise;
       // A failed count (null) is retried on the next call rather than leaving the total unknown.
-      this.#totalKnown = this.#total !== null;
+      st.totalKnown = st.total !== null;
     }
-    if (this.#done) this.#total = this.#rows.length;
+    if (!st.done && st.rows.length <= count) return null;
+    if (st.done) st.total = st.rows.length;
+    const rows = st.rows.slice(0, count);
     return {
-      columns: this.#columns,
-      rows: this.#rows.slice(0, count),
-      total: this.#total,
-      hasMore: this.#rows.length > count || (this.#capped && !this.#done),
-      ...(this.#capped && this.#rows.length <= count ? { capped: true } : {}),
+      columns: st.columns,
+      rows,
+      total: st.total,
+      hasMore: st.rows.length > count,
+      ...(st.loose && rows.length > (st.firstEdge ?? Infinity) ? { approximate: true } : {}),
     };
   }
+}
+
+/** A query several callers wait on, cancelled once all of them have given up. */
+interface Shared<T> {
+  promise: Promise<T>;
+  controller: AbortController;
+  waiters: number;
+  settled: boolean;
+}
+
+/**
+ * Join (or start) the shared query `key` in `map`. It runs with its own signal, so one caller
+ * aborting never fails the others: that caller alone gets an AbortError. When every caller has
+ * aborted before it finishes, the query is aborted too (and forgotten). A caller without a signal
+ * never gives up. A result `keep` rejects, or a failure, is forgotten so the next caller retries.
+ */
+function share<T>(map: Map<string, Shared<T>>, key: string, signal: AbortSignal | undefined, start: (signal: AbortSignal) => Promise<T>, keep: (v: T) => boolean = () => true): Promise<T> {
+  let entry = map.get(key);
+  if (!entry) {
+    const controller = new AbortController();
+    const e: Shared<T> = { promise: start(controller.signal), controller, waiters: 0, settled: false };
+    e.promise.then(
+      (v) => {
+        e.settled = true;
+        if (!keep(v) && map.get(key) === e) map.delete(key);
+      },
+      () => {
+        e.settled = true;
+        if (map.get(key) === e) map.delete(key);
+      },
+    );
+    map.set(key, e);
+    entry = e;
+  }
+  const e = entry;
+  e.waiters++;
+  if (!signal) return e.promise;
+  if (signal.aborted) {
+    leave(map, key, e);
+    return Promise.reject(signal.reason);
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      leave(map, key, e);
+      reject(signal.reason);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    e.promise.then(
+      (v) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(v);
+      },
+      (err: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+function leave<T>(map: Map<string, Shared<T>>, key: string, e: Shared<T>): void {
+  if (--e.waiters > 0 || e.settled) return;
+  e.controller.abort();
+  if (map.get(key) === e) map.delete(key);
 }
 
 /** COUNT(*) with the table's filters; null if the count query fails (coverage then shows no total). */
@@ -197,7 +300,7 @@ async function countRows(query: QueryFn, base: QuerySpec, signal?: AbortSignal):
 
 const fmtInt = (n: number) => n.toLocaleString('en-US');
 
-/** A paged table's chat snapshot: the rows provided from the top, plus what is on screen. */
+/** A list's chat snapshot: the rows provided from the top, and what the list has on screen. */
 export function tableChatData(opts: {
   widget: string;
   title?: string;
@@ -205,29 +308,31 @@ export function tableChatData(opts: {
   rows: Cell[][];
   total: number | null;
   hasMore: boolean;
-  /** The server's row limit stopped the fetch (TableRows.capped). */
-  capped?: boolean;
-  /** Visible page (0-based) and page size, to tell the model what the user is looking at. */
-  page: number;
-  pageSize?: number;
+  /** TableRows.approximate: a few rows may be missing. */
+  approximate?: boolean;
+  /** Rows the list has loaded on screen (normally rows 1..loaded of `rows`, in the same order). */
+  loaded: number;
   /**
-   * The rows on screen, formatted as displayed (same columns). Sent as their own entry if they differ
-   * from the provided slice, or if trimming drops them from it.
+   * The rows scrolled into view, formatted as displayed (same columns), and the 0-based index of the
+   * first. Sent as their own entry when trimming or the row cap leaves them out of `rows`, or when
+   * they aren't the rows at that position in `rows`.
    */
-  visibleRows?: Cell[][];
+  inView?: { first: number; rows: Cell[][] };
   sort?: OrderBy | null;
   filters?: Filter[];
   label?: (column: string) => string;
 }): ChatData {
   const label = opts.label ?? ((c: string) => c);
-  const pageSize = opts.pageSize ?? DEFAULT_PAGE_SIZE;
   const all = opts.rows.length;
   const title = opts.title || opts.widget;
-  const first = opts.page * pageSize;
-  const visible = opts.visibleRows;
-  // The screen shows exactly rows first..first+k of what was provided: say so by range, no extra entry.
-  const matches = !visible || JSON.stringify(opts.rows.slice(first, first + visible.length)) === JSON.stringify(visible);
-  const onScreenTitle = `${title} (on screen)`;
+  const view = opts.inView?.rows.length ? opts.inView : undefined;
+  // The rows in view should be `rows` from `first` on; if not (rows fetched again after the list
+  // loaded), positions can't be cited and the rows in view are always sent as their own entry.
+  // (Rows in view past the provided rows, beyond the row cap, are only checked where they overlap.)
+  const overlap = view ? opts.rows.slice(view.first, view.first + view.rows.length) : [];
+  const matches = !view || JSON.stringify(overlap) === JSON.stringify(view.rows.slice(0, overlap.length));
+  const range = view ? `rows ${fmtInt(view.first + 1)}–${fmtInt(view.first + view.rows.length)}` : '';
+  const onScreenTitle = `${title} (in view)`;
   const summaryFor = (n: number, onScreenListed: boolean): string => {
     const more = opts.hasMore || n < all;
     const total = opts.hasMore ? opts.total : all;
@@ -240,41 +345,40 @@ export function tableChatData(opts: {
           ? `Rows 1–${fmtInt(n)} of ${fmtInt(total)} provided, in the sort order below; the other ${fmtInt(Math.max(0, total - n))} rows were not provided.`
           : `Rows 1–${fmtInt(n)} provided, in the sort order below; more rows exist that were not provided.`,
       );
-    if (all && onScreenListed) parts.push(`The rows on screen (page ${opts.page + 1}) are listed separately as "${onScreenTitle}".`);
-    else if (all) {
-      // The rows actually on screen: a last page can be short.
-      const shown = visible ? visible.length : Math.max(1, Math.min(pageSize, opts.hasMore ? pageSize : all - first));
-      const last = first + shown;
-      const partly = more && n && last > n ? ', not all of which were provided' : '';
-      const order = matches ? '' : '; rows that tie on the sort may be shown in another order';
-      parts.push(`On screen: page ${opts.page + 1} (rows ${fmtInt(first + 1)}–${fmtInt(last)}${order})${partly}.`);
+    if (opts.loaded > 0 && !matches) {
+      const listed = onScreenListed ? `; the rows in view are listed separately as "${onScreenTitle}"` : '';
+      parts.push(`The list on screen has loaded ${fmtInt(opts.loaded)} rows, which may not match the rows provided${listed}.`);
+    } else if (opts.loaded > 0) {
+      const partly = more && n && opts.loaded > n ? ', not all of which were provided' : '';
+      const inView = view ? (onScreenListed ? `; the ${range} in view are listed separately as "${onScreenTitle}"` : `; ${range} are in view`) : '';
+      parts.push(`The list on screen has loaded rows 1–${fmtInt(opts.loaded)}${partly}${inView}.`);
     }
+    if (opts.approximate && n) parts.push('The rows were fetched in parts over an order that is not unique, so a few rows may be missing.');
     if (opts.sort) parts.push(`Sorted by ${label(opts.sort.column)} ${opts.sort.dir === 'desc' ? 'descending' : 'ascending'}.`);
     if (opts.filters?.length) parts.push(`Filtered: ${opts.filters.map((f) => describeFilter(f, label)).join('; ')}.`);
     return parts.join(' ');
   };
-  const capped = !!opts.capped && opts.hasMore;
   return {
-    snapshot: { widget: opts.widget, ...(opts.title ? { title: opts.title } : {}), summary: summaryFor(all, !matches), columns: opts.columns, rows: opts.rows },
-    coverage: { title, included: all, total: opts.hasMore ? opts.total : all, complete: !opts.hasMore, ...(capped ? { capped } : {}) },
+    snapshot: { widget: opts.widget, ...(opts.title ? { title: opts.title } : {}), summary: summaryFor(all, false), columns: opts.columns, rows: opts.rows },
+    coverage: { title, included: all, total: opts.hasMore ? opts.total : all, complete: !opts.hasMore && !opts.approximate, ...(opts.approximate ? { approximate: true } : {}) },
     summaryFor,
-    ...(visible && all
+    ...(view
       ? {
           onScreen: {
             widget: opts.widget,
             title: onScreenTitle,
-            summary: `The ${fmtInt(visible.length)} row${visible.length === 1 ? '' : 's'} on screen now (page ${opts.page + 1}), in the order displayed. Some or all of them can also appear in "${title}"${matches ? '' : ', at another position where rows tie on the sort'}.`,
+            summary: `The ${fmtInt(view.rows.length)} row${view.rows.length === 1 ? '' : 's'} in view in the list now (${matches ? `${range} in the sort order of "${title}"` : `as loaded on screen, in the sort order of "${title}"`}), in the order displayed.`,
             columns: opts.columns,
-            rows: visible,
+            rows: view.rows,
           },
-          onScreenDiffers: !matches,
-          visibleEnd: first + visible.length,
+          // Not the provided rows at that position: always needed.
+          visibleEnd: matches ? view.first + view.rows.length : Infinity,
         }
       : {}),
   };
 }
 
-/** A table whose rows couldn't be fetched: only its page on screen is sent, and the note says so. */
+/** A list whose rows couldn't be fetched: only the rows on screen are sent, and the note says so. */
 export function fallbackChatData(snapshot: WidgetSnapshot): ChatData {
   const note = 'Only the rows on screen were provided: loading more rows for the chat failed.';
   return {
@@ -283,35 +387,23 @@ export function fallbackChatData(snapshot: WidgetSnapshot): ChatData {
   };
 }
 
-/** Rows a paged table fetches for the chat: `pages` pages, and at least through the page on screen. */
-export function chatRowCount(pages: number, pageSize: number | undefined, page = 0): number {
-  const size = pageSize ?? DEFAULT_PAGE_SIZE;
-  return Math.min(CHAT_LIMITS.rowsPerWidget, Math.max(Math.max(1, pages) * size, (page + 1) * size));
-}
-
-/** True when the page on screen lies beyond what a paged table can send (the per-widget row cap). */
-export function visiblePageBeyondChatRows(page: number, pageSize: number | undefined): boolean {
-  return (page + 1) * (pageSize ?? DEFAULT_PAGE_SIZE) > CHAT_LIMITS.rowsPerWidget;
+/** Rows a list fetches for the chat: `pages` batches, and at least the rows loaded on screen. */
+export function chatRowCount(pages: number, pageSize: number | undefined, loaded = 0): number {
+  return Math.min(CHAT_LIMITS.rowsPerWidget, Math.max(Math.max(1, pages) * (pageSize ?? DEFAULT_PAGE_SIZE), loaded));
 }
 
 /**
  * The request context for a question, trimmed to budget, with coverage updated to what was kept.
- * `widgets` counts widgets (a table's separate on-screen entry is not another widget).
+ * `widgets` counts widgets (a list's separate in-view entry is not another widget).
  *
- * A table's on-screen entry is sent when its rows differ from the provided slice, or when trimming
- * cut the provided rows short of the page on screen; either way only while the widget cap leaves
- * room after every widget's own entry.
+ * A list's in-view entry is sent when trimming or the row cap left the provided rows short of the
+ * rows in view, and only while the widget cap leaves room after every widget's own entry.
  */
 export function chatContext(items: ChatData[], question: string, history: ChatTurn[]): { context: WidgetSnapshot[]; coverage: ChatCoverage[]; widgets: number } {
   const reserved = conversationBytes(question, history);
-  const listed = items.map((d) => !!d.onScreen && !!d.onScreenDiffers);
-  // On-screen entries never take a widget's place under the entry cap.
+  const listed = items.map(() => false);
+  // In-view entries never take a widget's place under the entry cap.
   let room = Math.max(0, CHAT_LIMITS.widgets - items.length);
-  listed.forEach((on, i) => {
-    if (!on) return;
-    if (room > 0) room--;
-    else listed[i] = false;
-  });
 
   let at: number[] = [];
   let context: WidgetSnapshot[] = [];
@@ -349,8 +441,8 @@ export function chatContext(items: ChatData[], question: string, history: ChatTu
     const trimmed = n < d.coverage.included;
     const screen = listed[i]! && idx + 1 < context.length;
     // Restate which rows were provided (so the model never cites more rows than it was given) and
-    // where the rows on screen are.
-    if (sent && d.summaryFor && (trimmed || screen !== !!d.onScreenDiffers)) {
+    // where the rows in view are.
+    if (sent && d.summaryFor && (trimmed || screen)) {
       const summary = d.summaryFor(n, screen) + (trimmed ? ' (Trimmed to fit the request size.)' : '');
       context[idx] = { ...context[idx]!, summary: summary.slice(0, CHAT_LIMITS.textChars) };
     }
@@ -367,12 +459,12 @@ export function coverageNote(widgets: number, coverage: ChatCoverage[]): { text:
     const each = partial.map((c) =>
       c.failed
         ? `${c.title}: on-screen rows only (couldn't load more)`
-        : `${c.title}: ${fmtInt(c.included)}${c.total !== null ? ` of ${fmtInt(c.total)}` : '+'} rows${c.trimmed ? ' (trimmed to fit)' : c.capped ? ' (server row limit)' : ''}`,
+        : `${c.title}: ${fmtInt(c.included)}${c.total !== null ? ` of ${fmtInt(c.total)}` : '+'} rows${c.trimmed ? ' (trimmed to fit)' : c.approximate ? ' (a few may be missing)' : ''}`,
     );
     text += ` ${each.join('; ')}.`;
   }
-  // Nothing more fits once a table was trimmed to the budget or reached the per-widget or server row
-  // cap. A failed fetch can be retried.
-  return { text, canFetchMore: partial.some((c) => c.failed || (!c.trimmed && !c.capped && c.included < CHAT_LIMITS.rowsPerWidget)) };
+  // Nothing more fits once a table was trimmed to the budget or reached the per-widget row cap. A
+  // failed fetch can be retried.
+  return { text, canFetchMore: partial.some((c) => c.failed || (!c.trimmed && c.included < CHAT_LIMITS.rowsPerWidget && (c.total === null || c.included < c.total))) };
 }
 

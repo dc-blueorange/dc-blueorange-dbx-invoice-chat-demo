@@ -56,7 +56,10 @@ export const reactStyles = /* css */ `
 .dbx-root .dbx-num { text-align: right; font-variant-numeric: tabular-nums; }
 .dbx-root tr[tabindex] { cursor: pointer; }
 .dbx-root tr[tabindex]:hover td, .dbx-root tr[aria-selected="true"] td { background: color-mix(in srgb, var(--_accent) 8%, transparent); }
-.dbx-root .dbx-pager { display: flex; align-items: center; gap: 8px; justify-content: flex-end; margin-top: 10px; font-size: 13px; color: var(--_muted); }
+.dbx-root .dbx-footer { display: flex; align-items: center; gap: 8px; justify-content: space-between; flex-wrap: wrap; margin-top: 10px; font-size: 13px; color: var(--_muted); }
+.dbx-root .dbx-footer[hidden] { display: none; }
+.dbx-root .dbx-status-error { color: var(--_bad); }
+.dbx-root .dbx-sentinel { height: 1px; margin-top: -1px; }
 .dbx-root .dbx-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--_subtle); color: var(--_muted); }
 .dbx-root .dbx-badge.paid { color: var(--_good); background: color-mix(in srgb, var(--_good) 12%, transparent); }
 .dbx-root .dbx-badge.past-due, .dbx-root .dbx-badge.overdue { color: var(--_bad); background: color-mix(in srgb, var(--_bad) 12%, transparent); }

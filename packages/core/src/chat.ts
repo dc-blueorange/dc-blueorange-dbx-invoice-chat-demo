@@ -263,22 +263,29 @@ export function tableSnapshot(opts: {
   widget?: string;
   title?: string;
   columns: string[];
+  /** Rows the list has loaded so far, from the top. */
   rows: Cell[][];
-  page: number;
-  pageSize: number;
+  /** More rows exist beyond those loaded. */
   hasMore: boolean;
+  /** The list reached its row limit with more rows left (they exist, but scrolling won't load them). */
+  limited?: boolean;
+  /** Rows matching the filters, when known. */
+  total?: number | null;
   sort?: OrderBy | null;
   filters?: Filter[];
   /** Map a column name to its displayed label (for sort/filter descriptions). */
   label?: (column: string) => string;
 }): WidgetSnapshot {
   const label = opts.label ?? ((c: string) => c);
-  const first = opts.page * opts.pageSize + 1;
-  const parts = [
-    opts.rows.length
-      ? `Rows ${first}–${first + opts.rows.length - 1} shown${opts.hasMore ? '; more rows exist on other pages' : ''}${opts.page > 0 ? '; earlier rows are on previous pages' : ''}.`
-      : 'No rows shown.',
-  ];
+  const n = opts.rows.length;
+  const fmt = (x: number) => x.toLocaleString('en-US');
+  const others = opts.total != null ? `${fmt(Math.max(0, opts.total - n))} more of ${fmt(opts.total)}` : 'more rows';
+  const more = opts.limited
+    ? `; ${others} match but are not shown (the list stops at ${fmt(n)} rows)`
+    : opts.hasMore
+      ? `; ${others} load as the list scrolls`
+      : '';
+  const parts = [n ? `Rows 1–${fmt(n)} shown${more}.` : 'No rows shown.'];
   if (opts.sort) parts.push(`Sorted by ${label(opts.sort.column)} ${opts.sort.dir === 'desc' ? 'descending' : 'ascending'}.`);
   if (opts.filters?.length) parts.push(`Filtered: ${opts.filters.map((f) => describeFilter(f, label)).join('; ')}.`);
   return {

@@ -29,6 +29,12 @@ import {
   statusToken,
   tableSpec,
   tableView,
+  batchSize,
+  effectiveSort,
+  listStatus,
+  nextListCount,
+  DEFAULT_PAGE_SIZE,
+  MAX_LIST_ROWS,
   validateQuerySpec,
   type QueryResult,
 } from '../src/index.js';
@@ -80,20 +86,35 @@ describe('attribute parsing', () => {
 describe('table', () => {
   const cfg = { source: 'invoices', columns: ['a', 'b'], pageSize: 2, orderBy: [{ column: 'a', dir: 'desc' as const }] };
 
-  it('builds paged specs with one look-ahead row', () => {
-    expect(tableSpec(cfg, { sort: null, page: 0 })).toEqual({ source: 'invoices', select: ['a', 'b'], limit: 3, offset: 0, orderBy: [{ column: 'a', dir: 'desc' }] });
-    expect(tableSpec(cfg, { sort: { column: 'b', dir: 'asc' }, page: 2 })).toMatchObject({ offset: 4, orderBy: [{ column: 'b', dir: 'asc' }] });
-    expect(tableSpec({ source: 's' }, { sort: null, page: 0 })).toEqual({ source: 's', limit: 26, offset: 0 });
+  it('builds the list query without LIMIT/OFFSET (the row cache adds them)', () => {
+    expect(tableSpec(cfg, { sort: null })).toEqual({ source: 'invoices', select: ['a', 'b'], orderBy: [{ column: 'a', dir: 'desc' }] });
+    expect(tableSpec(cfg, { sort: { column: 'b', dir: 'asc' } })).toMatchObject({ orderBy: [{ column: 'b', dir: 'asc' }] });
+    expect(tableSpec({ source: 's' }, { sort: null })).toEqual({ source: 's' });
     // Specs produced by builders are always valid on the server.
-    expect(() => validateQuerySpec(tableSpec(cfg, { sort: null, page: 1 }))).not.toThrow();
+    expect(() => validateQuerySpec(tableSpec(cfg, { sort: null }))).not.toThrow();
+    expect(effectiveSort(cfg, { sort: null })).toEqual({ column: 'a', dir: 'desc' });
+    expect(effectiveSort(cfg, { sort: { column: 'b', dir: 'asc' } })).toEqual({ column: 'b', dir: 'asc' });
   });
 
-  it('derives paging, empty and truncated flags', () => {
-    const r = result([['a', 'INT']], [[1], [2], [3]], true);
-    const v = tableView(r, cfg, { sort: null, page: 1 });
-    expect(v.rows).toEqual([[1], [2]]);
-    expect(v).toMatchObject({ hasMore: true, hasPrev: true, empty: false, truncated: true, page: 1 });
-    expect(tableView(result([['a', 'INT']], []), cfg, { sort: null, page: 0 })).toMatchObject({ empty: true, hasMore: false, hasPrev: false });
+  it('asks for one batch more, up to the list cap', () => {
+    expect(batchSize({ source: 's' })).toBe(DEFAULT_PAGE_SIZE);
+    expect(nextListCount(cfg, 0)).toBe(2);
+    expect(nextListCount(cfg, 4)).toBe(6);
+    expect(nextListCount({ source: 's', pageSize: 500 }, MAX_LIST_ROWS - 100)).toBe(MAX_LIST_ROWS);
+  });
+
+  it('derives the list view and its footer', () => {
+    const cols = [{ name: 'a', type: 'INT' }];
+    const v = tableView({ columns: cols, rows: [[1], [2]], total: 1234, hasMore: true });
+    expect(v).toMatchObject({ hasMore: true, limited: false, total: 1234 });
+    expect(listStatus(v, false)).toBe('Showing 2 of 1,234 rows');
+    expect(listStatus(v, true)).toBe('Showing 2 of 1,234 rows · Loading…');
+    const all = tableView({ columns: cols, rows: [[1]], total: 1, hasMore: false });
+    expect(listStatus(all, false)).toBe('Showing 1 row');
+    const rows = Array.from({ length: MAX_LIST_ROWS }, (_, i) => [i]);
+    const limited = tableView({ columns: cols, rows, total: 70000, hasMore: true });
+    expect(limited).toMatchObject({ hasMore: false, limited: true });
+    expect(listStatus(limited, false)).toMatch(/^Showing 5,000 of 70,000 rows\. The list stops at 5,000 rows/);
   });
 
   it('cycles sort state', () => {

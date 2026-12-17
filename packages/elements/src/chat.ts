@@ -49,8 +49,8 @@ textarea:focus-visible { outline: 2px solid var(--_accent); outline-offset: 1px;
  * `<dbx-chat heading="Ask about this page" scope="#dashboard">`
  *
  * Lets the user ask questions about data the page's dbx widgets have loaded. It sends what each
- * widget displays with the question; paged tables send their first 20 pages of rows (fetched
- * through the normal query route), and "Fetch 20 more pages" extends that. The proxy's /chat route
+ * widget displays with the question; lists send their first 20 batches of rows, and at least every
+ * row they have loaded (fetched through the normal query route), and "Fetch more rows" extends that. The proxy's /chat route
  * never runs queries, and asks for other data get a fixed reply. Widgets are found with
  * `scope.querySelectorAll` (default: the whole document), so widgets inside other components'
  * shadow roots, and React widgets, are not included.
@@ -91,7 +91,7 @@ export class DbxChat extends HTMLElementBase {
   #available = false;
   /** Bumped by each availability check; a check that is no longer the latest drops its result. */
   #check = 0;
-  /** Pages each paged table sends; "Fetch more" adds CHAT_PAGES. */
+  /** Batches each list sends; "Fetch more rows" adds CHAT_PAGES. */
   #pages = CHAT_PAGES;
   /** A "fetch more" or focus prefetch in flight. */
   #fetching: AbortController | undefined;
@@ -108,7 +108,7 @@ export class DbxChat extends HTMLElementBase {
     this.#cancel = h('button', { type: 'button', class: 'btn', 'data-action': 'cancel', hidden: true, onclick: () => this.#pending?.abort() }, 'Cancel');
     this.#clear = h('button', { type: 'button', class: 'btn', 'data-action': 'clear', onclick: () => this.clear() }, 'Clear');
     this.#note = h('span', { class: 'note', part: 'note' });
-    this.#more = h('button', { type: 'button', class: 'btn', 'data-action': 'more', hidden: true, onclick: () => void this.fetchMore() }, `Fetch ${CHAT_PAGES} more pages`);
+    this.#more = h('button', { type: 'button', class: 'btn', 'data-action': 'more', hidden: true, onclick: () => void this.fetchMore() }, 'Fetch more rows');
     this.#form = h('form', { part: 'form' }, this.#input, h('div', { class: 'actions' }, this.#send, this.#cancel));
     this.#form.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -172,7 +172,7 @@ export class DbxChat extends HTMLElementBase {
     this.#note.textContent = coverageNote(this.collectSnapshots().length, []).text;
   }
 
-  /** Pages each paged table currently sends (20, then +20 per "Fetch more"). */
+  /** Batches each list currently sends (20, then +20 per "Fetch more rows"). */
   get pages(): number {
     return this.#pages;
   }
@@ -189,7 +189,7 @@ export class DbxChat extends HTMLElementBase {
     return [...scope.querySelectorAll('*')].filter((el): el is DbxElement => el instanceof DbxElement);
   }
 
-  /** What every dbx widget under `scope` is showing right now (the visible page only). */
+  /** What every dbx widget under `scope` is showing right now (the rows on screen only). */
   collectSnapshots(): WidgetSnapshot[] {
     return this.#widgets()
       .map((el) => el.snapshot())
@@ -197,8 +197,8 @@ export class DbxChat extends HTMLElementBase {
   }
 
   /**
-   * What the next question would send: each widget's chat data, where paged tables provide their
-   * first `pages` pages. A table whose fetch fails contributes its visible page instead.
+   * What the next question would send: each widget's chat data, where lists provide their first
+   * `pages` batches (and every row loaded). A list whose fetch fails contributes its rows on screen instead.
    */
   async collectChatData(signal?: AbortSignal): Promise<ChatData[]> {
     const pages = this.#pages;
@@ -214,7 +214,7 @@ export class DbxChat extends HTMLElementBase {
     return items.filter((d): d is ChatData => d !== null);
   }
 
-  /** Give the chat 20 more pages of every table that has more rows. */
+  /** Give the chat 20 more batches of every list that has more rows. */
   async fetchMore(): Promise<void> {
     if (this.#pending || this.#fetching) return;
     this.#pages += CHAT_PAGES;
@@ -233,7 +233,7 @@ export class DbxChat extends HTMLElementBase {
       // Aborted or failed: keep the previous note.
     } finally {
       if (this.#fetching === controller) this.#fetching = undefined;
-      this.#more.textContent = `Fetch ${CHAT_PAGES} more pages`;
+      this.#more.textContent = 'Fetch more rows';
       this.#setBusy(Boolean(this.#pending));
     }
   }

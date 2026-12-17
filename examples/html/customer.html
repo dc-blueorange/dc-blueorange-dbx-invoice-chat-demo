@@ -38,7 +38,7 @@
     <div id="customer-view" hidden></div>
 
     <h2 class="section">Ask about this customer</h2>
-    <!-- Tables send all of their rows (up to 20 pages at first, then "Fetch 20 more pages"). One customer has at most a few hundred invoices, so the chat sees all of them. -->
+    <!-- Tables send the rows they have loaded (at least 1,000, then "Fetch more rows"). One customer has at most a few hundred invoices, so the chat sees all of them. -->
     <dbx-chat heading="Ask about this customer" scope="main"></dbx-chat>
   </main>
 
@@ -71,14 +71,14 @@
 
     <h2 class="section">Invoices</h2>
     <section class="row split">
-      <dbx-invoice-list id="customer-invoices" heading="Invoices" page-size="12" data-filters="[]"></dbx-invoice-list>
+      <dbx-invoice-list id="customer-invoices" heading="Invoices" data-filters="[]"></dbx-invoice-list>
       <dbx-invoice-detail for="customer-invoices" heading="Invoice detail"></dbx-invoice-detail>
     </section>
 
     <h2 class="section">Payments</h2>
     <dbx-table heading="Payments" source="payments"
       columns="payment_date,payment_reference,invoice_id,payment_method,amount"
-      order-by="payment_date desc" page-size="10" formats="amount:currency,invoice_id:text" data-filters="[]"></dbx-table>
+      order-by="payment_date desc" formats="amount:currency,invoice_id:text" data-filters="[]"></dbx-table>
   </template>
 
   <script>

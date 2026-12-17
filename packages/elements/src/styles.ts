@@ -74,7 +74,10 @@ th[aria-sort="descending"] .arrow::after { content: "▼"; font-size: 9px; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 tr[tabindex] { cursor: pointer; }
 tr[tabindex]:hover td, tr[aria-selected="true"] td { background: color-mix(in srgb, var(--_accent) 8%, transparent); }
-.pager { display: flex; align-items: center; gap: 8px; justify-content: flex-end; margin-top: 10px; font-size: 13px; color: var(--_muted); }
+.footer { display: flex; align-items: center; gap: 8px; justify-content: space-between; flex-wrap: wrap; margin-top: 10px; font-size: 13px; color: var(--_muted); }
+.footer[hidden] { display: none; }
+.footer .status.error { color: var(--_bad); }
+.sentinel { height: 1px; margin-top: -1px; }
 
 /* status badges */
 .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--_subtle); color: var(--_muted); }

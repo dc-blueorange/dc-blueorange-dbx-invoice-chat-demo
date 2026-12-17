@@ -90,21 +90,34 @@ export interface TableConfig {
   filters?: Filter[];
   /** Default sort when the user has not clicked a header. */
   orderBy?: OrderBy[];
+  /** Rows loaded per batch as the list scrolls (the `page-size` attribute / `pageSize` prop). */
   pageSize?: number;
 }
 
+/** Sort chosen by clicking a header (null: the configured default). */
 export interface TableState {
   sort: OrderBy | null;
-  page: number;
 }
 
-export const DEFAULT_PAGE_SIZE = 25;
-export const INITIAL_TABLE_STATE: TableState = { sort: null, page: 0 };
+/** Rows per batch when none is configured. */
+export const DEFAULT_PAGE_SIZE = 50;
+/** A list stops loading more at this many rows (no virtualization: keeps the DOM bounded). */
+export const MAX_LIST_ROWS = 5_000;
+export const INITIAL_TABLE_STATE: TableState = { sort: null };
 
-/** Fetches one extra row to know whether a next page exists. */
+/** Rows per batch for a config. */
+export function batchSize(cfg: TableConfig): number {
+  return cfg.pageSize ?? DEFAULT_PAGE_SIZE;
+}
+
+/** The sort the list is shown in: the clicked header, else the configured default. */
+export function effectiveSort(cfg: TableConfig, state: TableState): OrderBy | null {
+  return state.sort ?? cfg.orderBy?.[0] ?? null;
+}
+
+/** The table's query without LIMIT/OFFSET: source, columns, filters and sort. */
 export function tableSpec(cfg: TableConfig, state: TableState): QuerySpec {
-  const pageSize = cfg.pageSize ?? DEFAULT_PAGE_SIZE;
-  const spec: QuerySpec = { source: cfg.source, limit: pageSize + 1, offset: state.page * pageSize };
+  const spec: QuerySpec = { source: cfg.source };
   if (cfg.columns?.length) spec.select = cfg.columns;
   if (cfg.filters?.length) spec.filters = cfg.filters;
   const orderBy = state.sort ? [state.sort] : cfg.orderBy;
@@ -112,27 +125,39 @@ export function tableSpec(cfg: TableConfig, state: TableState): QuerySpec {
   return spec;
 }
 
-export interface TableView {
-  columns: ColumnInfo[];
-  rows: Scalar[][];
-  page: number;
-  hasPrev: boolean;
-  hasMore: boolean;
-  empty: boolean;
-  truncated: boolean;
+/** Rows to ask for when the list has `loaded` rows and wants the next batch. */
+export function nextListCount(cfg: TableConfig, loaded: number): number {
+  return Math.min(MAX_LIST_ROWS, loaded + batchSize(cfg));
 }
 
-export function tableView(result: QueryResult, cfg: TableConfig, state: TableState): TableView {
-  const pageSize = cfg.pageSize ?? DEFAULT_PAGE_SIZE;
-  return {
-    columns: result.columns,
-    rows: result.rows.slice(0, pageSize),
-    page: state.page,
-    hasPrev: state.page > 0,
-    hasMore: result.rows.length > pageSize,
-    empty: result.rows.length === 0,
-    truncated: result.truncated,
-  };
+/** What an infinite-scrolling list shows. */
+export interface TableView {
+  columns: ColumnInfo[];
+  /** Rows loaded so far, from the top. */
+  rows: Scalar[][];
+  /** Rows matching the filters, when known. */
+  total: number | null;
+  /** Scrolling further can load more rows. */
+  hasMore: boolean;
+  /** The list reached MAX_LIST_ROWS with more rows left. */
+  limited: boolean;
+}
+
+/** A list view from the rows fetched so far (`TableRows` from `TableRowCache`). */
+export function tableView(got: { columns: ColumnInfo[]; rows: Scalar[][]; total: number | null; hasMore: boolean }): TableView {
+  const limited = got.hasMore && got.rows.length >= MAX_LIST_ROWS;
+  return { columns: got.columns, rows: got.rows, total: got.total, hasMore: got.hasMore && !limited, limited };
+}
+
+/** The footer under a list: how many rows are shown, and why loading stopped if it did. */
+export function listStatus(view: TableView, loading: boolean): string {
+  const n = view.rows.length;
+  const fmt = (x: number) => x.toLocaleString('en-US');
+  const of = view.total !== null && (view.hasMore || view.limited) ? ` of ${fmt(view.total)}` : '';
+  let text = `Showing ${fmt(n)}${of} row${n === 1 && !of ? '' : 's'}`;
+  if (loading) text += ' · Loading…';
+  else if (view.limited) text += `. The list stops at ${fmt(MAX_LIST_ROWS)} rows; filter or sort to see others.`;
+  return text;
 }
 
 /** Header click cycle: unsorted → asc → desc → unsorted. */
@@ -516,4 +541,22 @@ export function invoiceDetailView(header: QueryResult, lines: QueryResult): Invo
 /** CSS-safe status token, e.g. "Past Due" → "past-due". */
 export function statusToken(status: Scalar): string {
   return String(status ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
+/**
+ * Which rows of a scrolling list are in view: indices `first` to `end` (exclusive) of the rows whose
+ * boxes overlap the visible part of the scroll area (below its sticky header). Positions are any
+ * consistent coordinates (e.g. getBoundingClientRect). Null when nothing is laid out (hidden, or no
+ * layout as in tests).
+ */
+export function rowsInView(view: { top: number; bottom: number }, rows: { top: number; bottom: number }[]): { first: number; end: number } | null {
+  if (view.bottom <= view.top) return null;
+  let first = -1;
+  let end = -1;
+  rows.forEach((r, i) => {
+    if (r.bottom <= r.top || r.bottom <= view.top || r.top >= view.bottom) return;
+    if (first < 0) first = i;
+    end = i + 1;
+  });
+  return first < 0 ? null : { first, end };
 }

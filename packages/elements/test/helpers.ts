@@ -44,3 +44,46 @@ export async function mount<K extends keyof HTMLElementTagNameMap>(tag: K, attrs
 
 export const shadow = (el: Element) => el.shadowRoot!;
 export const text = (el: Element) => (el.shadowRoot!.querySelector('.card')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+
+/** Row queries (a list's batches), leaving out the one-row column probe and COUNT queries. */
+export const rowSpecs = (specs: QuerySpec[]) => specs.filter((s) => !s.aggregates && s.offset !== undefined);
+
+/**
+ * A fake IntersectionObserver (jsdom has none). `trigger()` reports every observed target as in
+ * view (or not), as a real observer does when the end of a list scrolls near.
+ */
+export function stubIntersectionObserver() {
+  interface Rec {
+    cb: IntersectionObserverCallback;
+    options: IntersectionObserverInit | undefined;
+    targets: Element[];
+    live: boolean;
+  }
+  const observers: Rec[] = [];
+  class FakeObserver {
+    readonly rec: Rec;
+    constructor(cb: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+      this.rec = { cb, options, targets: [], live: true };
+      observers.push(this.rec);
+    }
+    observe(t: Element) {
+      this.rec.targets.push(t);
+    }
+    unobserve(t: Element) {
+      this.rec.targets = this.rec.targets.filter((x) => x !== t);
+    }
+    disconnect() {
+      this.rec.live = false;
+      this.rec.targets = [];
+    }
+    takeRecords() {
+      return [];
+    }
+  }
+  vi.stubGlobal('IntersectionObserver', FakeObserver);
+  const live = () => observers.filter((o) => o.live && o.targets.length);
+  const trigger = (isIntersecting = true) => {
+    for (const o of live()) o.cb(o.targets.map((target) => ({ isIntersecting, target }) as unknown as IntersectionObserverEntry), {} as IntersectionObserver);
+  };
+  return { observers, live, trigger };
+}

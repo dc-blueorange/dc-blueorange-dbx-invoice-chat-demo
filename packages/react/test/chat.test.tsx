@@ -122,7 +122,7 @@ describe('component snapshots', () => {
     fireEvent.click(screen.getByText('hide'));
     await waitFor(() => expect(readSnapshots()).toEqual([]));
   });
-  it('reports nothing while a reload is in flight, so old rows are never paired with the new page', async () => {
+  it('reports nothing while a reload is in flight, so old rows are never paired with the new sort', async () => {
     let gate: Promise<void> | null = null;
     let open!: () => void;
     const { client } = makeClient({
@@ -141,13 +141,13 @@ describe('component snapshots', () => {
     await waitFor(() => expect(readSnapshots()[0]?.rows).toEqual([['1'], ['2']]));
     gate = new Promise((r) => (open = r));
     await act(async () => {
-      fireEvent.click(screen.getByText('Next ›'));
+      fireEvent.click(screen.getByRole('button', { name: /^N/ }));
     });
-    // Page 1's rows are still on screen, but the table now reports page 2: no snapshot until it loads.
+    // The old rows are still on screen, but the table now has a new sort: no snapshot until it loads.
     await waitFor(() => expect(readSnapshots()).toEqual([]));
     await act(async () => open());
-    await waitFor(() => expect(readSnapshots()[0]?.summary).toContain('Rows 3–4'));
-    expect(readSnapshots()[0]?.rows).toEqual([['3'], ['4']]);
+    await waitFor(() => expect(readSnapshots()[0]?.summary).toContain('Sorted by N ascending'));
+    expect(readSnapshots()[0]?.rows).toEqual([['1'], ['2']]);
   });
 });
 
