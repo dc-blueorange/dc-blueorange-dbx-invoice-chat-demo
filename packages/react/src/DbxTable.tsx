@@ -199,6 +199,7 @@ export function ListTable({ config, formats, labels, hidden, wrap, emptyMessage 
         rows: all.rows,
         total: got.total,
         hasMore: got.hasMore,
+        ...(got.approximate ? { approximate: true } : {}),
         loaded: shown.rows.length,
         ...(visible ? { inView: visible } : {}),
         sort,
@@ -262,8 +263,11 @@ function inView(scroll: HTMLDivElement | null): { first: number; end: number } |
   try {
     const area = scroll.getBoundingClientRect();
     const header = scroll.querySelector('thead')?.getBoundingClientRect();
-    const top = header && header.bottom > area.top ? header.bottom : area.top;
-    return rowsInView({ top, bottom: area.bottom }, Array.from(scroll.querySelectorAll('tbody > tr'), (r) => r.getBoundingClientRect()));
+    // Clipped to the window too: an area taller than the window (no height limit), or one scrolled
+    // partly off the page, shows only what is inside both.
+    const top = Math.max(header && header.bottom > area.top ? header.bottom : area.top, 0);
+    const bottom = Math.min(area.bottom, window.innerHeight || area.bottom);
+    return rowsInView({ top, bottom }, Array.from(scroll.querySelectorAll('tbody > tr'), (r) => r.getBoundingClientRect()));
   } catch {
     return null; // only an extra for the chat: never worth failing it
   }

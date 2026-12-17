@@ -179,8 +179,8 @@ describe('second review fixes', () => {
     expect(chunkQueries(specs)).toBe(before);
   });
 
-  it('a different client on the table re-fetches the chat rows', async () => {
-    const { specs } = invoices(100);
+  it('a different client on the table reloads the list through it, then re-fetches the chat rows', async () => {
+    const { specs, urls } = invoices(100);
     const list = await mount('dbx-invoice-list', { 'page-size': '2' });
     const { client } = chatClient();
     const el = await mountChat(client);
@@ -188,8 +188,12 @@ describe('second review fixes', () => {
     const before = chunkQueries(specs);
     const { createClient } = await import('../src/index.js');
     list.client = createClient({ endpoint: '/api/other' });
+    const sent = urls.length;
     await el.ask('q2');
     expect(chunkQueries(specs)).toBe(before + 1);
+    // The list itself reloaded through the new client (its rows and the chat's come from one place).
+    expect(urls.slice(sent).every((u) => u.startsWith('/api/other'))).toBe(true);
+    expect(specs.slice(sent).some((x) => !x.aggregates && x.offset === 0 && x.limit === 3)).toBe(true);
   });
 });
 

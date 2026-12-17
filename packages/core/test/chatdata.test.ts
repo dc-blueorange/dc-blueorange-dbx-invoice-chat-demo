@@ -531,13 +531,45 @@ describe('fifth review fixes', () => {
     await expect(b).resolves.toMatchObject({ total: 3 });
   });
 
-  it('stops a call when a chunk is nothing but repeats (a source that ignores OFFSET cannot loop forever)', async () => {
-    const query: QueryFn = async (spec) =>
-      spec.aggregates ? { columns: [{ name: 'n', type: 'LONG' }], rows: [[9]], truncated: false } : { columns: [{ name: 'id', type: 'LONG' }, { name: 'm', type: 'MAP<STRING,STRING>' }], rows: [[1, null]], truncated: true };
-    const got = await new TableRowCache().get(query, { source: 't' }, null, 5);
-    expect(got.rows).toEqual([[1, null]]);
-    // Stopped early, not at the end: more rows still exist (the list keeps offering them).
-    expect(got.hasMore).toBe(true);
+  it('gives up with an error after chunks that bring only repeats (a source that ignores OFFSET cannot loop forever)', async () => {
+    let rowQueries = 0;
+    const query: QueryFn = async (spec) => {
+      if (spec.aggregates) return { columns: [{ name: 'n', type: 'LONG' }], rows: [[9]], truncated: false };
+      if (spec.limit !== 1) rowQueries++;
+      return { columns: [{ name: 'id', type: 'LONG' }, { name: 'm', type: 'MAP<STRING,STRING>' }], rows: [[1, null]], truncated: true };
+    };
+    await expect(new TableRowCache().get(query, { source: 't' }, null, 5)).rejects.toThrow(/keeps returning rows already loaded/);
+    expect(rowQueries).toBe(4); // the first chunk, then three of repeats
+  });
+
+  it('marks rows that span chunk edges over a loose order as approximate, and says so', async () => {
+    const { query } = unsortable(5_000);
+    const cache = new TableRowCache();
+    expect((await cache.get(query, { source: 't' }, null, 50)).approximate).toBeUndefined(); // one chunk: exact
+    const got = await cache.get(query, { source: 't' }, null, 600);
+    expect(got.approximate).toBe(true);
+    const d = tableChatData({ widget: 'dbx-table', title: 'T', columns: ['id'], rows: got.rows as Cell[][], total: got.total, hasMore: false, approximate: true, loaded: 50 });
+    expect(d.snapshot.summary).toContain('so a few rows may be missing.');
+    const { coverage, widgets } = chatContext([d], 'q', []);
+    expect(coverageNote(widgets, coverage)).toEqual({ text: 'Answers use data from 1 widget on this page. T: 600 of 600 rows (a few may be missing).', canFetchMore: false });
+  });
+
+  it("a list's next batch runs between the chunks of a long chat fetch, not after all of them", async () => {
+    const order: string[] = [];
+    const { query: inner } = source(5_000);
+    const query: QueryFn = async (spec, o) => {
+      const r = await inner(spec, o);
+      if (!spec.aggregates && spec.offset !== undefined) order.push(`${spec.offset}+${spec.limit}`);
+      return r;
+    };
+    const cache = new TableRowCache();
+    await cache.get(query, cfg, null, 50); // the list's first batch
+    const chat = cache.get(query, cfg, null, 1_500); // three chunks
+    const batch = cache.get(query, cfg, null, 100); // the list scrolls meanwhile
+    await batch;
+    expect(order.length).toBeLessThan(4); // done before the chat's last chunks
+    await chat;
+    expect(order).toEqual(['0+51', '51+500', '551+500', '1051+450']);
   });
 
   it('a table whose columns all sort is still fetched in chunks', async () => {

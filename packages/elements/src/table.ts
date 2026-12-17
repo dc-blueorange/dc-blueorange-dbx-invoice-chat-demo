@@ -102,6 +102,8 @@ export class DbxTable extends DbxElement {
   async loadMore(): Promise<void> {
     const list = this.#list;
     if (!list || this.#more || !list.view.hasMore) return;
+    // Another client since the list loaded: its rows can't be appended to these; reload instead.
+    if (this.getClientInstance() !== list.client) return this.refresh();
     const controller = new AbortController();
     this.#more = controller;
     this.#moreError = undefined;
@@ -233,12 +235,12 @@ export class DbxTable extends DbxElement {
     const list = this.#list;
     if (!visible || !list || !visible.rows.length) return visible ? { snapshot: visible } : null;
     const cfg = list.cfg;
-    // A different client (new `client` or `endpoint`) since the list loaded: fetch through it, from scratch.
-    const client = this.getClientInstance();
-    if (client !== list.client) {
-      this.#rows.reset();
-      list.client = client;
-      this.#client = client;
+    // A different client (new `client` or `endpoint`) since the list loaded: reload the list through it
+    // first, so the list and the chat show the same rows (load() starts the cache over).
+    if (this.getClientInstance() !== list.client) {
+      await this.refresh();
+      signal?.throwIfAborted();
+      return this.#list && this.#list.client === this.getClientInstance() ? this.chatData(pages, signal) : this.snapshot() ? { snapshot: this.snapshot()! } : null;
     }
     let got;
     try {
@@ -264,6 +266,7 @@ export class DbxTable extends DbxElement {
       rows: cells.rows,
       total: got.total,
       hasMore: got.hasMore,
+      ...(got.approximate ? { approximate: true } : {}),
       loaded: list.view.rows.length,
       ...(inView ? { inView } : {}),
       sort: effectiveSort(cfg, list.state),
@@ -322,8 +325,11 @@ export class DbxTable extends DbxElement {
     try {
       const area = list.scroll.getBoundingClientRect();
       const header = list.scroll.querySelector('thead')?.getBoundingClientRect();
-      const top = header && header.bottom > area.top ? header.bottom : area.top;
-      return rowsInView({ top, bottom: area.bottom }, Array.from(list.tbody.querySelectorAll(':scope > tr'), (r) => r.getBoundingClientRect()));
+      // Clipped to the window too: an area taller than the window (no height limit), or one scrolled
+      // partly off the page, shows only what is inside both.
+      const top = Math.max(header && header.bottom > area.top ? header.bottom : area.top, 0);
+      const bottom = Math.min(area.bottom, window.innerHeight || area.bottom);
+      return rowsInView({ top, bottom }, Array.from(list.tbody.querySelectorAll(':scope > tr'), (r) => r.getBoundingClientRect()));
     } catch {
       return null; // only an extra for the chat: never worth failing it
     }
