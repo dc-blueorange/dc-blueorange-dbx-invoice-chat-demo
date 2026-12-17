@@ -1,4 +1,4 @@
-import { createClient, getClient, isAbortError, type ChatData, type DbxClient, type QueryResult, type QuerySpec, type WidgetSnapshot } from '@dbx-widgets/core';
+import { createClient, fallbackChatData, getClient, isAbortError, type ChatData, type DbxClient, type QueryResult, type QuerySpec, type WidgetSnapshot } from '@dbx-widgets/core';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 /** Supplies a component's chat data for `pages` pages (paged tables send more than the visible page). */
@@ -27,7 +27,7 @@ export class SnapshotRegistry {
           return await provider(pages, signal);
         } catch (err) {
           if (signal?.aborted || isAbortError(err)) throw err;
-          return { snapshot };
+          return fallbackChatData(snapshot);
         }
       }),
     );

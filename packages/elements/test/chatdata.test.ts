@@ -194,6 +194,45 @@ describe('second review fixes', () => {
   });
 });
 
+describe('third review fixes', () => {
+  it('sends the on-screen rows as shown when tied rows come back in another order for the chat', async () => {
+    // Every invoice shares a date: the screen query (sort only) gets them newest-id first, the chat
+    // query (sort + tie-breakers) gets them by id ascending.
+    installFetch((spec: QuerySpec) => {
+      if (spec.aggregates) return result([['n', 'LONG']], [[10]]);
+      const ids = Array.from({ length: 10 }, (_, i) => i);
+      const ordered = (spec.orderBy?.length ?? 0) > 1 ? ids : [...ids].reverse();
+      const offset = spec.offset ?? 0;
+      const page = ordered.slice(offset, offset + (spec.limit ?? 10));
+      return result([['invoice_id', 'LONG'], ['invoice_number', 'STRING'], ['customer_name', 'STRING'], ['status', 'STRING']], page.map((i) => [i, `INV-${i}`, 'Acme', 'Open']));
+    });
+    await mount('dbx-invoice-list', { heading: 'Invoices', 'page-size': '2' });
+    const { client, chat } = chatClient();
+    const el = await mountChat(client);
+    await el.ask('what is the first row on screen?');
+    const ctx = chat.mock.calls[0]![0].context;
+    expect(ctx.map((s) => s.title)).toEqual(['Invoices', 'Invoices (on screen)']);
+    expect(ctx[1]!.rows.map((r) => r[0])).toEqual(['INV-9', 'INV-8']);
+    expect(ctx[0]!.rows[0]![0]).toBe('INV-0');
+    expect(note(el)).toBe('Answers use data from 1 widget on this page.');
+  });
+
+  it('a failed fetch shows in the note and Fetch more retries', async () => {
+    let fail = false;
+    invoices(100, { failRows: () => fail });
+    await mount('dbx-invoice-list', { heading: 'Invoices', 'page-size': '2' });
+    fail = true;
+    const { client } = chatClient();
+    const el = await mountChat(client);
+    await el.ask('q');
+    expect(note(el)).toBe("Answers use data from 1 widget on this page. Invoices: on-screen rows only (couldn't load more).");
+    expect(moreButton(el).hidden).toBe(false);
+    fail = false;
+    await el.fetchMore();
+    expect(note(el)).toBe('Answers use data from 1 widget on this page. Invoices: 80 of 100 rows.');
+  });
+});
+
 describe('<dbx-picker>', () => {
   const customers = (n: number) =>
     installFetch((spec) => {

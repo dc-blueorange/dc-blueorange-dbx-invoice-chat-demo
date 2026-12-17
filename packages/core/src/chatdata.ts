@@ -1,5 +1,6 @@
 import { CHAT_LIMITS, conversationBytes, describeFilter, limitSnapshots, type Cell, type ChatTurn, type WidgetSnapshot } from './chat.js';
 import type { ColumnInfo, Filter, OrderBy, QueryResult, QuerySpec, Scalar } from './types.js';
+import { isIdentifier } from './validate.js';
 import { DEFAULT_PAGE_SIZE, tableSpec, type TableConfig } from './viewmodel.js';
 
 /**
@@ -28,6 +29,8 @@ export interface ChatCoverage {
   complete: boolean;
   /** True when rows were dropped to fit the request budget (fetching more would not help). */
   trimmed?: boolean;
+  /** True when fetching the rows failed and only the page on screen was sent ("fetch more" retries). */
+  failed?: boolean;
 }
 
 /** What one widget contributes to a chat question. */
@@ -37,6 +40,11 @@ export interface ChatData {
   coverage?: ChatCoverage;
   /** The summary for when only the first `rows` rows are kept (used after trimming to the budget). */
   summaryFor?: (rows: number) => string;
+  /**
+   * The rows on screen, exactly as displayed, sent as their own entry when they differ from the
+   * matching slice of `snapshot.rows` (rows that tie on the sort can come back in another order).
+   */
+  onScreen?: WidgetSnapshot;
 }
 
 export type QueryFn = (spec: QuerySpec, opts?: { signal?: AbortSignal }) => Promise<QueryResult>;
@@ -107,7 +115,8 @@ export class TableRowCache {
       // must stay out of ORDER BY whether or not the table lists its columns.
       const columns = (await query({ ...base, limit: 1 }, { signal })).columns;
       signal?.throwIfAborted();
-      const names = columns.filter((c) => !UNSORTABLE.test(c.type)).map((c) => c.name);
+      // Only names the query validator accepts (a column like "Amount USD" would fail every chunk).
+      const names = columns.filter((c) => !UNSORTABLE.test(c.type) && isIdentifier(c.name)).map((c) => c.name);
       const sorted = base.orderBy ?? [];
       const ties = names.filter((n) => !sorted.some((o) => o.column === n)).map((column) => ({ column, dir: 'asc' as const }));
       this.#order = [...sorted, ...ties].slice(0, 100);
@@ -161,6 +170,8 @@ export function tableChatData(opts: {
   /** Visible page (0-based) and page size, to tell the model what the user is looking at. */
   page: number;
   pageSize?: number;
+  /** The rows on screen, formatted as displayed (same columns). Sent separately if they differ from the provided slice. */
+  visibleRows?: Cell[][];
   sort?: OrderBy | null;
   filters?: Filter[];
   label?: (column: string) => string;
@@ -168,6 +179,12 @@ export function tableChatData(opts: {
   const label = opts.label ?? ((c: string) => c);
   const pageSize = opts.pageSize ?? DEFAULT_PAGE_SIZE;
   const all = opts.rows.length;
+  const title = opts.title || opts.widget;
+  const first = opts.page * pageSize;
+  const visible = opts.visibleRows;
+  // The screen shows exactly rows first..first+k of what was provided: say so by range, no extra entry.
+  const matches = !visible || JSON.stringify(opts.rows.slice(first, first + visible.length)) === JSON.stringify(visible);
+  const onScreenTitle = `${title} (on screen)`;
   const summaryFor = (n: number): string => {
     const more = opts.hasMore || n < all;
     const total = opts.hasMore ? opts.total : all;
@@ -180,20 +197,39 @@ export function tableChatData(opts: {
           ? `Rows 1–${fmtInt(n)} of ${fmtInt(total)} provided, in the sort order below; the other ${fmtInt(Math.max(0, total - n))} rows were not provided.`
           : `Rows 1–${fmtInt(n)} provided, in the sort order below; more rows exist that were not provided.`,
       );
-    if (all) {
-      const first = opts.page * pageSize + 1;
-      const last = first + pageSize - 1;
-      parts.push(`On screen: page ${opts.page + 1} (rows ${fmtInt(first)}–${fmtInt(last)})${more && n && last > n ? ', not all of which were provided' : ''}.`);
+    if (all && !matches) parts.push(`The rows on screen (page ${opts.page + 1}) are listed separately as "${onScreenTitle}".`);
+    else if (all) {
+      const last = first + pageSize;
+      parts.push(`On screen: page ${opts.page + 1} (rows ${fmtInt(first + 1)}–${fmtInt(last)})${more && n && last > n ? ', not all of which were provided' : ''}.`);
     }
     if (opts.sort) parts.push(`Sorted by ${label(opts.sort.column)} ${opts.sort.dir === 'desc' ? 'descending' : 'ascending'}.`);
     if (opts.filters?.length) parts.push(`Filtered: ${opts.filters.map((f) => describeFilter(f, label)).join('; ')}.`);
     return parts.join(' ');
   };
-  const title = opts.title || opts.widget;
   return {
     snapshot: { widget: opts.widget, ...(opts.title ? { title: opts.title } : {}), summary: summaryFor(all), columns: opts.columns, rows: opts.rows },
     coverage: { title, included: all, total: opts.hasMore ? opts.total : all, complete: !opts.hasMore },
     summaryFor,
+    ...(!matches && visible
+      ? {
+          onScreen: {
+            widget: opts.widget,
+            title: onScreenTitle,
+            summary: `The ${fmtInt(visible.length)} row${visible.length === 1 ? '' : 's'} on screen now (page ${opts.page + 1}), in the order displayed. They can also appear in "${title}", at another position where rows tie on the sort.`,
+            columns: opts.columns,
+            rows: visible,
+          },
+        }
+      : {}),
+  };
+}
+
+/** A table whose rows couldn't be fetched: only its page on screen is sent, and the note says so. */
+export function fallbackChatData(snapshot: WidgetSnapshot): ChatData {
+  const note = 'Only the rows on screen were provided: loading more rows for the chat failed.';
+  return {
+    snapshot: { ...snapshot, summary: snapshot.summary ? `${snapshot.summary} ${note}` : note },
+    coverage: { title: snapshot.title || snapshot.widget, included: snapshot.rows.length, total: null, complete: false, failed: true },
   };
 }
 
@@ -208,22 +244,32 @@ export function visiblePageBeyondChatRows(page: number, pageSize: number | undef
   return (page + 1) * (pageSize ?? DEFAULT_PAGE_SIZE) > CHAT_LIMITS.rowsPerWidget;
 }
 
-/** The request context for a question, trimmed to budget, with coverage updated to what was kept. */
-export function chatContext(items: ChatData[], question: string, history: ChatTurn[]): { context: WidgetSnapshot[]; coverage: ChatCoverage[] } {
-  const context = limitSnapshots(
-    items.map((d) => d.snapshot),
-    conversationBytes(question, history),
-  );
+/**
+ * The request context for a question, trimmed to budget, with coverage updated to what was kept.
+ * `widgets` counts widgets (a table's separate on-screen entry is not another widget).
+ */
+export function chatContext(items: ChatData[], question: string, history: ChatTurn[]): { context: WidgetSnapshot[]; coverage: ChatCoverage[]; widgets: number } {
+  const flat: WidgetSnapshot[] = [];
+  const at: number[] = [];
+  for (const d of items) {
+    at.push(flat.length);
+    flat.push(d.snapshot);
+    if (d.onScreen) flat.push(d.onScreen);
+  }
+  const context = limitSnapshots(flat, conversationBytes(question, history));
   const coverage: ChatCoverage[] = [];
+  let widgets = 0;
   items.forEach((d, i) => {
+    const idx = at[i]!;
+    if (idx < context.length) widgets++;
     if (!d.coverage) return;
-    const kept = i < context.length ? context[i]!.rows.length : 0;
+    const kept = idx < context.length ? context[idx]!.rows.length : 0;
     const trimmed = kept < d.coverage.included;
     // Restate which rows were provided, so the model never cites more rows than it was given.
-    if (trimmed && d.summaryFor && i < context.length) context[i] = { ...context[i]!, summary: `${d.summaryFor(kept)} (Trimmed to fit the request size.)`.slice(0, CHAT_LIMITS.textChars) };
+    if (trimmed && d.summaryFor && idx < context.length) context[idx] = { ...context[idx]!, summary: `${d.summaryFor(kept)} (Trimmed to fit the request size.)`.slice(0, CHAT_LIMITS.textChars) };
     coverage.push({ ...d.coverage, included: kept, complete: d.coverage.complete && !trimmed, ...(trimmed ? { trimmed } : {}) });
   });
-  return { context, coverage };
+  return { context, coverage, widgets };
 }
 
 /** The chat's note under the conversation, and whether "fetch more" can add data. */
@@ -231,10 +277,13 @@ export function coverageNote(widgets: number, coverage: ChatCoverage[]): { text:
   let text = `Answers use data from ${widgets} widget${widgets === 1 ? '' : 's'} on this page.`;
   const partial = coverage.filter((c) => !c.complete);
   if (partial.length) {
-    const each = partial.map((c) => `${c.title}: ${fmtInt(c.included)}${c.total !== null ? ` of ${fmtInt(c.total)}` : '+'} rows${c.trimmed ? ' (trimmed to fit)' : ''}`);
+    const each = partial.map((c) =>
+      c.failed ? `${c.title}: on-screen rows only (couldn't load more)` : `${c.title}: ${fmtInt(c.included)}${c.total !== null ? ` of ${fmtInt(c.total)}` : '+'} rows${c.trimmed ? ' (trimmed to fit)' : ''}`,
+    );
     text += ` ${each.join('; ')}.`;
   }
   // Nothing more fits once a table was trimmed to the budget or reached the per-widget row cap.
-  return { text, canFetchMore: partial.some((c) => !c.trimmed && c.included < CHAT_LIMITS.rowsPerWidget) };
+  // A failed fetch can be retried.
+  return { text, canFetchMore: partial.some((c) => c.failed || (!c.trimmed && c.included < CHAT_LIMITS.rowsPerWidget)) };
 }
 

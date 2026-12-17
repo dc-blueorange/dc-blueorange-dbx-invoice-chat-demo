@@ -90,8 +90,8 @@ export function DbxChat({ placeholder = 'Ask about the data on this page', onAns
       try {
         const items = await collect(n, controller.signal);
         if (!controller.signal.aborted) {
-          const { context, coverage } = chatContext(items, '', history);
-          setNote(coverageNote(context.length, coverage));
+          const { widgets, coverage } = chatContext(items, '', history);
+          setNote(coverageNote(widgets, coverage));
         }
       } catch {
         // Aborted or failed: keep the previous note.
@@ -120,8 +120,8 @@ export function DbxChat({ placeholder = 'Ask about the data on this page', onAns
       add('user', q);
       const waitId = add('pending', 'Thinking');
       try {
-        const { context, coverage } = chatContext(await collect(pages, controller.signal), q, history);
-        setNote(coverageNote(context.length, coverage));
+        const { context, coverage, widgets } = chatContext(await collect(pages, controller.signal), q, history);
+        setNote(coverageNote(widgets, coverage));
         const res = await client.chat({ question: q, history, context }, { signal: controller.signal });
         setEntries((e) => e.map((x) => (x.id === waitId ? { ...x, kind: 'assistant', text: res.answer } : x)));
         if (!res.refused) setHistory((h) => appendTurns(h, q, res.answer));

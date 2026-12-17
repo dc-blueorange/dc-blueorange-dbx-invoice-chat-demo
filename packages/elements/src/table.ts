@@ -1,5 +1,6 @@
 import {
   chatRowCount,
+  fallbackChatData,
   visiblePageBeyondChatRows,
   DEFAULT_PAGE_SIZE,
   INITIAL_TABLE_STATE,
@@ -178,11 +179,12 @@ export class DbxTable extends DbxElement {
     } catch (err) {
       signal?.throwIfAborted();
       if (isAbortError(err)) throw err;
-      return { snapshot: visible };
+      return fallbackChatData(visible);
     }
     const labels = this.labels();
     const cells = tableCells({ columns: got.columns, rows: got.rows, formats: this.formats(), labels, hidden: this.hiddenColumns(cfg), ...this.formatOptions });
     return tableChatData({
+      visibleRows: visible.rows,
       widget: this.localName,
       title: this.attr('heading'),
       columns: cells.columns,

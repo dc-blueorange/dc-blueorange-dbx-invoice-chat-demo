@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  fallbackChatData,
   chartLimitNote,
   CHAT_FETCH_CHUNK,
   loadPickerOptions,
@@ -302,5 +303,45 @@ describe('second review fixes', () => {
     const { options } = await loadPickerOptions(query, { source: 'invoices', valueColumn: 'customer_id', labelColumn: 'customer_name' });
     expect(calls[0]).toMatchObject({ select: ['customer_id', 'customer_name'], groupBy: ['customer_id', 'customer_name'], aggregates: [{ fn: 'count', as: 'dbx_picker_rows' }] });
     expect(options).toEqual([{ value: 1, label: 'Acme' }, { value: 2, label: 'Globex' }]);
+  });
+});
+
+describe('third review fixes', () => {
+  const base = { widget: 'dbx-invoice-list', title: 'Invoices', columns: ['Invoice'], total: 100, hasMore: true, page: 0, pageSize: 2 };
+  const rows = Array.from({ length: 40 }, (_, i) => [`INV-${i}`]);
+
+  it('refers to the on-screen rows by range when they match the provided slice', () => {
+    const d = tableChatData({ ...base, rows, visibleRows: [['INV-0'], ['INV-1']] });
+    expect(d.onScreen).toBeUndefined();
+    expect(d.snapshot.summary).toMatch(/On screen: page 1 \(rows 1–2\)\./);
+  });
+
+  it('sends the on-screen rows separately when tied rows came back in another order', () => {
+    const d = tableChatData({ ...base, rows, visibleRows: [['INV-1'], ['INV-0']] });
+    expect(d.snapshot.summary).toMatch(/The rows on screen \(page 1\) are listed separately as "Invoices \(on screen\)"\./);
+    expect(d.onScreen).toMatchObject({ widget: 'dbx-invoice-list', title: 'Invoices (on screen)', columns: ['Invoice'], rows: [['INV-1'], ['INV-0']] });
+    const { context, widgets, coverage } = chatContext([d], 'q', []);
+    expect(context.map((c) => c.title)).toEqual(['Invoices', 'Invoices (on screen)']);
+    expect(widgets).toBe(1);
+    expect(coverage).toEqual([{ title: 'Invoices', included: 40, total: 100, complete: false }]);
+    expect(coverageNote(widgets, coverage).text).toBe('Answers use data from 1 widget on this page. Invoices: 40 of 100 rows.');
+  });
+
+  it('a failed fetch says so in the summary and the note, and offers a retry', () => {
+    const d = fallbackChatData({ widget: 'dbx-table', title: 'Payments', summary: 'Rows 1–8 shown.', columns: ['a'], rows: [['x']] });
+    expect(d.snapshot.summary).toBe('Rows 1–8 shown. Only the rows on screen were provided: loading more rows for the chat failed.');
+    const { coverage, widgets } = chatContext([d], 'q', []);
+    expect(coverageNote(widgets, coverage)).toEqual({ text: "Answers use data from 1 widget on this page. Payments: on-screen rows only (couldn't load more).", canFetchMore: true });
+  });
+
+  it('leaves column names the validator rejects out of the tie-breakers', async () => {
+    const calls: QuerySpec[] = [];
+    const query: QueryFn = async (spec) => {
+      calls.push(spec);
+      if (spec.aggregates) return { columns: [{ name: 'n', type: 'LONG' }], rows: [[1]], truncated: false };
+      return { columns: [{ name: 'id', type: 'LONG' }, { name: 'Amount USD', type: 'DECIMAL' }, { name: 'due-date', type: 'DATE' }], rows: [[1, 2, 'd']].slice(0, spec.limit), truncated: false };
+    };
+    await new TableRowCache().get(query, { source: 't' }, null, 5);
+    expect(calls.find((c) => !c.aggregates && c.offset !== undefined)!.orderBy).toEqual([{ column: 'id', dir: 'asc' }]);
   });
 });

@@ -4,6 +4,7 @@ import {
   chatAvailability,
   chatContext,
   coverageNote,
+  fallbackChatData,
   DbxError,
   getClient,
   isAbortError,
@@ -204,7 +205,7 @@ export class DbxChat extends HTMLElementBase {
         el.chatData(pages, signal).catch((err: unknown) => {
           if (signal?.aborted || isAbortError(err)) throw err;
           const snapshot = el.snapshot();
-          return snapshot ? { snapshot } : null;
+          return snapshot ? fallbackChatData(snapshot) : null;
         }),
       ),
     );
@@ -235,8 +236,8 @@ export class DbxChat extends HTMLElementBase {
     }
   }
 
-  #showCoverage({ context, coverage }: ReturnType<typeof chatContext>): void {
-    const note = coverageNote(context.length, coverage);
+  #showCoverage({ widgets, coverage }: ReturnType<typeof chatContext>): void {
+    const note = coverageNote(widgets, coverage);
     this.#note.textContent = note.text;
     this.#more.hidden = !note.canFetchMore;
   }
@@ -257,8 +258,9 @@ export class DbxChat extends HTMLElementBase {
     const pending = this.#append('assistant pending', 'Thinking');
     this.#setBusy(true);
     try {
-      const { context, coverage } = chatContext(await this.collectChatData(controller.signal), q, history);
-      this.#showCoverage({ context, coverage });
+      const prepared = chatContext(await this.collectChatData(controller.signal), q, history);
+      const { context } = prepared;
+      this.#showCoverage(prepared);
       const res: ChatResponse = await client.chat({ question: q, history, context }, { signal: controller.signal });
       pending.className = 'msg assistant';
       pending.textContent = res.answer;

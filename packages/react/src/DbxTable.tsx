@@ -105,7 +105,7 @@ export function PagedTable({ config, formats, labels, hidden, wrap, emptyMessage
         if (visiblePageBeyondChatRows(state.page, pageSize)) return { snapshot: onScreen };
         const got = await chatRows.current.get((spec, o) => client.query(spec, o), config, state.sort, chatRowCount(pages, pageSize, state.page), signal);
         const all = tableCells({ columns: got.columns, rows: got.rows, formats, labels, hidden, locale: common.locale, currency: common.currency });
-        return tableChatData({ widget, title: common.heading, columns: all.columns, rows: all.rows, total: got.total, hasMore: got.hasMore, page: state.page, pageSize, sort, filters: config.filters, label: (col) => labels?.[col] ?? humanize(col) });
+        return tableChatData({ visibleRows: onScreen.rows, widget, title: common.heading, columns: all.columns, rows: all.rows, total: got.total, hasMore: got.hasMore, page: state.page, pageSize, sort, filters: config.filters, label: (col) => labels?.[col] ?? humanize(col) });
       };
       const selectedIndex = isSelected ? view.rows.findIndex((r) => isSelected(r, view.columns)) : -1;
       body = (
