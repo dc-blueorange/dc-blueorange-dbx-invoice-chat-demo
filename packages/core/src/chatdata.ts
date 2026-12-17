@@ -18,8 +18,6 @@ import { DEFAULT_PAGE_SIZE, tableSpec, type TableConfig } from './viewmodel.js';
 export const CHAT_PAGES = 20;
 /** Rows per query when fetching chat data (kept under the server's default 1,000-row cap). */
 export const CHAT_FETCH_CHUNK = 500;
-/** Chunks in a row that bring no new rows (only repeats) before fetching gives up with an error. */
-const MAX_STALE_CHUNKS = 3;
 
 /** How much of a table's data the chat was given. */
 export interface ChatCoverage {
@@ -83,17 +81,13 @@ interface RowState {
   order: OrderBy[] | undefined;
   columns: ColumnInfo[];
   rows: Scalar[][];
-  /** Rows the server has returned so far (the next chunk's OFFSET); more than `rows` when repeats were dropped. */
-  offset: number;
   done: boolean;
   total: number | null;
   totalKnown: boolean;
-  /** The order may not be total (a column couldn't be a tie-breaker), so chunk edges can repeat rows. */
+  /** The order may not be total (a column couldn't be a tie-breaker), so chunk edges can repeat or skip rows. */
   loose: boolean;
   /** Rows after the first chunk (exact up to here even when the order is loose); null before it. */
   firstEdge: number | null;
-  /** Chunks in a row that brought only repeats. */
-  stale: number;
   /** Calls for this query run one at a time, so overlapping requests never interleave appends. */
   queue: Promise<unknown>;
 }
@@ -115,9 +109,10 @@ interface ColumnTypes {
  *
  * When a column can't be a tie-breaker (a type that doesn't sort, or a name the query validator
  * rejects), the order may not be total. Rows then still only ever get appended (rows already shown
- * never move), and a chunk's rows that repeat a row of the tie group it continues are dropped. Rows
- * that tie on every sortable column can still be skipped at a chunk edge, which re-querying from the
- * top on every batch would not prevent either (each result can order ties differently).
+ * never move), but rows that tie on every sortable column can be repeated or skipped at a chunk edge
+ * (re-querying from the top on every batch would not prevent that either: each result can order
+ * ties differently). Such rows are kept as returned, since a repeat can't be told apart from rows
+ * that are genuinely identical; the result is marked `approximate` once it spans a chunk edge.
  *
  * Calls for the same query are serialised one chunk at a time: a long fetch (the chat's rows) queues
  * each chunk behind whatever is already waiting, so a list's next batch never waits for all of it.
@@ -138,7 +133,7 @@ export class TableRowCache {
     const base = tableSpec(cfg, { sort });
     const key = `${this.#epoch}|${JSON.stringify(base)}`;
     if (this.#state?.key !== key) {
-      this.#state = { key, order: undefined, columns: [], rows: [], offset: 0, done: false, total: null, totalKnown: false, loose: false, firstEdge: null, stale: 0, queue: Promise.resolve() };
+      this.#state = { key, order: undefined, columns: [], rows: [], done: false, total: null, totalKnown: false, loose: false, firstEdge: null, queue: Promise.resolve() };
     }
     const state = this.#state;
     // One chunk per turn in the queue; a call that needs more rows queues again.
@@ -192,18 +187,12 @@ export class TableRowCache {
     if (!st.done && st.rows.length <= count) {
       // One row beyond `count` tells whether more exist.
       const limit = Math.min(CHAT_FETCH_CHUNK, count + 1 - st.rows.length);
-      const res = await query({ ...base, ...orderBy, limit, offset: st.offset }, { signal });
+      const res = await query({ ...base, ...orderBy, limit, offset: st.rows.length }, { signal });
       signal?.throwIfAborted();
       st.columns = res.columns;
-      st.offset += res.rows.length;
-      const fresh = st.loose && st.rows.length ? dropRepeats(st.rows, res.rows, res.columns, st.order ?? []) : res.rows;
-      st.rows.push(...fresh);
+      st.rows.push(...res.rows);
       st.firstEdge ??= st.rows.length;
       if (res.rows.length === 0 || (res.rows.length < limit && !res.truncated)) st.done = true;
-      else if (fresh.length) st.stale = 0;
-      // Nothing but repeats, again and again (a large tie group, or a source that ignores OFFSET):
-      // give up rather than query forever. A retry goes on from the new offset.
-      else if (++st.stale >= MAX_STALE_CHUNKS) throw new Error('The source keeps returning rows already loaded; filter or sort to see others.');
     }
     if (totalPromise) {
       st.total = await totalPromise;
@@ -240,31 +229,6 @@ function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> 
         reject(e);
       },
     );
-  });
-}
-
-/**
- * `next` without the rows that repeat rows of `have`'s last tie group (rows equal on every `order`
- * column to `have`'s last row). With an order that isn't total, a later query can order that group
- * differently, so the chunk after it can start with rows already fetched. Each fetched row cancels
- * one repeat, so rows that are genuinely identical are kept as long as the counts allow.
- */
-function dropRepeats(have: Scalar[][], next: Scalar[][], columns: ColumnInfo[], order: OrderBy[]): Scalar[][] {
-  const at = order.map((o) => columns.findIndex((c) => c.name === o.column)).filter((i) => i >= 0);
-  const keyOf = (r: Scalar[]) => JSON.stringify(at.map((i) => r[i] ?? null));
-  const edge = keyOf(have[have.length - 1]!);
-  const seen = new Map<string, number>();
-  for (let i = have.length - 1; i >= 0 && keyOf(have[i]!) === edge; i--) {
-    const k = JSON.stringify(have[i]);
-    seen.set(k, (seen.get(k) ?? 0) + 1);
-  }
-  return next.filter((r) => {
-    if (keyOf(r) !== edge) return true;
-    const k = JSON.stringify(r);
-    const n = seen.get(k) ?? 0;
-    if (!n) return true;
-    seen.set(k, n - 1);
-    return false;
   });
 }
 

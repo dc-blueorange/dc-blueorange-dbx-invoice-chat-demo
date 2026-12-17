@@ -173,6 +173,27 @@ describe('<dbx-table>', () => {
     expect(f.specs.filter((s) => !s.aggregates && s.offset === undefined)).toHaveLength(1);
   });
 
+  it('a refresh or heading change keeps the rows loaded; a sort starts from the top', async () => {
+    const io = stubIntersectionObserver();
+    const f = installFetch(source(9));
+    const el = await mount('dbx-table', { source: 'invoices', 'page-size': '2' });
+    io.trigger();
+    await flush(8);
+    io.trigger();
+    await flush(8);
+    const rowsNow = () => shadow(el).querySelectorAll('tbody tr').length;
+    expect(rowsNow()).toBe(6);
+    await el.refresh();
+    expect(rowsNow()).toBe(6);
+    expect(rowSpecs(f.specs).at(-1)).toMatchObject({ offset: 0, limit: 7 }); // refetched from scratch, as many rows
+    el.setAttribute('heading', 'Invoices');
+    await flush(8);
+    expect(rowsNow()).toBe(6);
+    shadow(el).querySelector<HTMLButtonElement>('th button')!.click();
+    await flush(8);
+    expect(rowsNow()).toBe(2);
+  });
+
   it('keeps loading a table it cannot sort totally in chunks, past the server row limit', async () => {
     const io = stubIntersectionObserver();
     // A MAP column can't be a tie-breaker; the server returns at most 2 rows per query.

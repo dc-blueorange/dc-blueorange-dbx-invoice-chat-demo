@@ -5,6 +5,7 @@ import {
   fallbackChatData,
   DEFAULT_PAGE_SIZE,
   INITIAL_TABLE_STATE,
+  MAX_LIST_ROWS,
   listStatus,
   nextListCount,
   nextSort,
@@ -173,16 +174,22 @@ export class DbxTable extends DbxElement {
 
   protected async load(signal: AbortSignal): Promise<void> {
     this.#stopLoadingMore();
+    const prev = this.#list;
     this.#list = undefined;
     this.lastView = undefined;
     const cfg = this.tableConfig();
     const state = this.state;
     const client = this.getClientInstance();
+    // The same list reloading (refresh(), a heading or theme change, a new client): reload as many
+    // rows as were loaded and keep the scroll position, rather than jumping back to the top. A new
+    // sort or configuration starts from the top.
+    const same = !this.#navigating && prev && JSON.stringify([prev.cfg, prev.state]) === JSON.stringify([cfg, state]);
+    const keep = same ? { rows: prev.view.rows.length, scrollTop: prev.scroll.scrollTop } : undefined;
     // A reload other than sorting (refresh(), new filters or endpoint) may change the data: start over.
     if (!this.#navigating || client !== this.#client) this.#rows.reset();
     this.#navigating = false;
     this.#client = client;
-    const got = await this.#rows.get((spec, o) => client.query(spec, o), cfg, state.sort, nextListCount(cfg, 0), signal);
+    const got = await this.#rows.get((spec, o) => client.query(spec, o), cfg, state.sort, Math.max(nextListCount(cfg, 0), Math.min(keep?.rows ?? 0, MAX_LIST_ROWS)), signal);
     signal.throwIfAborted();
     const view = tableView(got);
     if (!view.rows.length) {
@@ -222,6 +229,7 @@ export class DbxTable extends DbxElement {
     this.#updateSnapshot(list);
     this.#renderFooter(list, false);
     this.show(scroll, footer);
+    if (keep) scroll.scrollTop = keep.scrollTop;
     this.#watch(list);
   }
 

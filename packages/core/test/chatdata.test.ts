@@ -476,25 +476,19 @@ describe('fifth review fixes', () => {
     expect(fetches().map((c) => c.offset)).toEqual([0, 51, 351, 651, 951]);
   });
 
-  it('drops rows a later chunk repeats from the tie group it continues, and keeps the rows shown in place', async () => {
-    // Ten rows tie on id; the attrs column (a MAP) is all that tells them apart, and each query
-    // orders the tie group differently.
-    const tied = Array.from({ length: 10 }, (_, k) => [1, { k: String(k) }] as const);
-    let call = 0;
+  it('keeps rows that are genuinely identical across chunk edges, and the rows shown stay in place', async () => {
+    // 600 identical rows (no key; a MAP column): every one of them counts.
     const query: QueryFn = async (spec) => {
-      if (spec.aggregates) return { columns: [{ name: 'n', type: 'LONG' }], rows: [[12]], truncated: false };
-      const order = call++ % 2 ? [...tied].reverse() : tied;
-      const all = [[0, { k: 'a' }], ...order, [2, { k: 'z' }]] as unknown as (string | number)[][];
-      const offset = spec.offset ?? 0;
-      return { columns: [{ name: 'id', type: 'LONG' }, { name: 'attrs', type: 'MAP<STRING,STRING>' }], rows: all.slice(offset, offset + (spec.limit ?? 12)), truncated: false };
+      if (spec.aggregates) return { columns: [{ name: 'n', type: 'LONG' }], rows: [[600]], truncated: false };
+      const n = Math.max(0, Math.min(spec.limit ?? 600, 600 - (spec.offset ?? 0)));
+      return { columns: [{ name: 'id', type: 'LONG' }, { name: 'm', type: 'MAP<STRING,STRING>' }], rows: Array.from({ length: n }, () => [1, null]), truncated: false };
     };
     const cache = new TableRowCache();
-    const first = await cache.get(query, { source: 't' }, null, 4); // probe (call 0), then rows 0..4 in order "tied"
-    const shown = first.rows.map((r) => JSON.stringify(r));
-    const all = await cache.get(query, { source: 't' }, null, 12);
-    expect(all.rows.slice(0, 4).map((r) => JSON.stringify(r))).toEqual(shown);
-    const keys = all.rows.map((r) => JSON.stringify(r));
-    expect(new Set(keys).size).toBe(keys.length);
+    const first = await cache.get(query, { source: 't' }, null, 50);
+    const all = await cache.get(query, { source: 't' }, null, 2_000);
+    expect(all.rows).toHaveLength(600);
+    expect(all.rows.slice(0, 50)).toEqual(first.rows);
+    expect(all).toMatchObject({ total: 600, hasMore: false, approximate: true });
   });
 
   it('sends the rows in view, without citing positions, when they are not the provided rows at that position', () => {
@@ -531,15 +525,16 @@ describe('fifth review fixes', () => {
     await expect(b).resolves.toMatchObject({ total: 3 });
   });
 
-  it('gives up with an error after chunks that bring only repeats (a source that ignores OFFSET cannot loop forever)', async () => {
+  it('a source that ignores OFFSET still stops at the rows asked for', async () => {
     let rowQueries = 0;
     const query: QueryFn = async (spec) => {
-      if (spec.aggregates) return { columns: [{ name: 'n', type: 'LONG' }], rows: [[9]], truncated: false };
+      if (spec.aggregates) return { columns: [{ name: 'n', type: 'LONG' }], rows: [[9_999]], truncated: false };
       if (spec.limit !== 1) rowQueries++;
-      return { columns: [{ name: 'id', type: 'LONG' }, { name: 'm', type: 'MAP<STRING,STRING>' }], rows: [[1, null]], truncated: true };
+      return { columns: [{ name: 'id', type: 'LONG' }, { name: 'm', type: 'MAP<STRING,STRING>' }], rows: Array.from({ length: spec.limit ?? 1 }, () => [1, null]), truncated: false };
     };
-    await expect(new TableRowCache().get(query, { source: 't' }, null, 5)).rejects.toThrow(/keeps returning rows already loaded/);
-    expect(rowQueries).toBe(4); // the first chunk, then three of repeats
+    const got = await new TableRowCache().get(query, { source: 't' }, null, 1_200);
+    expect(got.rows).toHaveLength(1_200);
+    expect(rowQueries).toBe(3);
   });
 
   it('marks rows that span chunk edges over a loose order as approximate, and says so', async () => {
