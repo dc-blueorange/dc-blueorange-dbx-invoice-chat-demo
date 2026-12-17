@@ -194,7 +194,8 @@ export class TableRowCache {
       columns: st.columns,
       rows: st.rows.slice(0, count),
       total: st.total,
-      hasMore: st.rows.length > count,
+      // Not done yet but short of `count`: a chunk of repeats ended this call early; more rows exist.
+      hasMore: st.rows.length > count || !st.done,
     };
   }
 }

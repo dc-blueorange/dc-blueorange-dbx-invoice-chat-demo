@@ -536,6 +536,8 @@ describe('fifth review fixes', () => {
       spec.aggregates ? { columns: [{ name: 'n', type: 'LONG' }], rows: [[9]], truncated: false } : { columns: [{ name: 'id', type: 'LONG' }, { name: 'm', type: 'MAP<STRING,STRING>' }], rows: [[1, null]], truncated: true };
     const got = await new TableRowCache().get(query, { source: 't' }, null, 5);
     expect(got.rows).toEqual([[1, null]]);
+    // Stopped early, not at the end: more rows still exist (the list keeps offering them).
+    expect(got.hasMore).toBe(true);
   });
 
   it('a table whose columns all sort is still fetched in chunks', async () => {

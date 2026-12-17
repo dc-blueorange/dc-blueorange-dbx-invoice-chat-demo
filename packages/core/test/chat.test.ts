@@ -145,6 +145,8 @@ describe('snapshot builders', () => {
       'Rows 1–2 shown; 38 more of 40 load as the list scrolls. Sorted by Status descending. Filtered: Status in (Open, Overdue); due is empty.',
     );
     expect(tableSnapshot({ columns: [], rows: [['x']], hasMore: true }).summary).toBe('Rows 1–1 shown; more rows load as the list scrolls.');
+    // At the list's row limit the other rows still exist, though scrolling won't load them.
+    expect(tableSnapshot({ columns: [], rows: [['x'], ['y']], hasMore: false, limited: true, total: 70_510 }).summary).toBe('Rows 1–2 shown; 70,508 more of 70,510 match but are not shown (the list stops at 2 rows).');
     expect(tableSnapshot({ columns: [], rows: [], hasMore: false }).summary).toBe('No rows shown.');
   });
 

@@ -180,7 +180,7 @@ export function ListTable({ config, formats, labels, hidden, wrap, emptyMessage 
   } else {
     const cells = tableCells({ columns: view.columns, rows: view.rows, ...fmt });
     const label = (col: string) => labels?.[col] ?? humanize(col);
-    snapshot = tableSnapshot({ widget, title: common.heading, columns: cells.columns, rows: cells.rows, hasMore: view.hasMore, total: view.total, sort, filters: config.filters, label });
+    snapshot = tableSnapshot({ widget, title: common.heading, columns: cells.columns, rows: cells.rows, hasMore: view.hasMore, limited: view.limited, total: view.total, sort, filters: config.filters, label });
     const shown = view;
     const provider: ChatDataProvider = async (pages, signal) => {
       const cur = current.current!;

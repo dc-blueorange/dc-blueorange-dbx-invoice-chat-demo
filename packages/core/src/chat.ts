@@ -267,6 +267,8 @@ export function tableSnapshot(opts: {
   rows: Cell[][];
   /** More rows exist beyond those loaded. */
   hasMore: boolean;
+  /** The list reached its row limit with more rows left (they exist, but scrolling won't load them). */
+  limited?: boolean;
   /** Rows matching the filters, when known. */
   total?: number | null;
   sort?: OrderBy | null;
@@ -277,7 +279,12 @@ export function tableSnapshot(opts: {
   const label = opts.label ?? ((c: string) => c);
   const n = opts.rows.length;
   const fmt = (x: number) => x.toLocaleString('en-US');
-  const more = opts.hasMore ? (opts.total != null ? `; ${fmt(Math.max(0, opts.total - n))} more of ${fmt(opts.total)} load as the list scrolls` : '; more rows load as the list scrolls') : '';
+  const others = opts.total != null ? `${fmt(Math.max(0, opts.total - n))} more of ${fmt(opts.total)}` : 'more rows';
+  const more = opts.limited
+    ? `; ${others} match but are not shown (the list stops at ${fmt(n)} rows)`
+    : opts.hasMore
+      ? `; ${others} load as the list scrolls`
+      : '';
   const parts = [n ? `Rows 1–${fmt(n)} shown${more}.` : 'No rows shown.'];
   if (opts.sort) parts.push(`Sorted by ${label(opts.sort.column)} ${opts.sort.dir === 'desc' ? 'descending' : 'ascending'}.`);
   if (opts.filters?.length) parts.push(`Filtered: ${opts.filters.map((f) => describeFilter(f, label)).join('; ')}.`);

@@ -282,6 +282,7 @@ export class DbxTable extends DbxElement {
         columns: cells.columns,
         rows: cells.rows,
         hasMore: list.view.hasMore,
+        limited: list.view.limited,
         total: list.view.total,
         sort: effectiveSort(list.cfg, list.state),
         filters: list.cfg.filters,
