@@ -156,8 +156,14 @@ pnpm build:app    # writes dist-app/: server.mjs (bundled, no npm install needed
 
 1. Create the app and add the **Genie space** as a resource with the key `genie-space` (the same setup as the invoice-chat app). Or use a SQL warehouse resource with the key `sql-warehouse` and switch the commented lines in `app.yaml`.
 2. Edit `DBX_CATALOG` / `DBX_SCHEMA` / `DBX_SOURCE_*` in [`packages/server/app.yaml`](packages/server/app.yaml) if needed (copied to `dist-app/app.yaml`).
-3. Grant the app's service principal CAN RUN on the Genie space, CAN USE on its warehouse, and `SELECT` on the tables and views. For the chat, also add the model's **serving endpoint** as a resource (key `chat-model`) with CAN QUERY; see the commented lines in `app.yaml`.
-4. Upload `dist-app/` and deploy:
+3. For the chat, also add the model's **serving endpoint** as a resource (key `chat-model`) with CAN QUERY; see the commented lines in `app.yaml`. Adding a resource grants its permission to the app's service principal (CAN RUN on the Genie space, CAN USE on a warehouse, CAN QUERY on the endpoint), so add the Genie space's warehouse as a `sql-warehouse` resource too.
+4. Give the service principal read access to the data. Resources don't cover Unity Catalog tables, and without this every widget reports "The server is not permitted to read this source":
+   ```sql
+   GRANT USE CATALOG ON CATALOG dbx_demos TO `<app service principal client id>`;
+   GRANT USE SCHEMA, SELECT ON SCHEMA dbx_demos.invoices TO `<app service principal client id>`;
+   ```
+   The client id is `service_principal_client_id` in `databricks apps get <app-name>`.
+5. Upload `dist-app/` and deploy:
    ```bash
    databricks workspace import-dir dist-app /Workspace/Users/<you>/dbx-widgets --overwrite --profile <profile>
    databricks apps deploy <app-name> --source-code-path /Workspace/Users/<you>/dbx-widgets --profile <profile>
@@ -165,7 +171,7 @@ pnpm build:app    # writes dist-app/: server.mjs (bundled, no npm install needed
 
 Databricks Apps supplies the host, service-principal credentials and port. To try the bundle locally: `DBX_MOCK=true PORT=8790 node dist-app/server.mjs`.
 
-> **Status:** live queries are verified locally against `dbx_demos.invoices` (PAT plus Genie space). The app bundle is verified locally in mock mode. A deploy to a workspace, and the service-principal path, have not been tested yet.
+> **Status:** deployed and verified as a Databricks App, running as its service principal (OAuth M2M) through the Genie space's warehouse. All six sources returned their full row counts, both pages rendered with live data, and the chat answered through the `databricks-claude-sonnet-5-5` endpoint. Locally, live queries are verified with a PAT plus the Genie space, and the bundle in mock mode.
 
 ## Repository layout
 
