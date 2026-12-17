@@ -125,6 +125,30 @@ describe('<dbx-chat>', () => {
     await mount('dbx-kpi', { source: 'invoices', label: 'Invoices' });
   }
 
+  it('fires a cancelable dbx-chat-ask first; when the page cancels, nothing is sent and the question stays', async () => {
+    await pageWithKpi();
+    const { client, chat } = fakeClient();
+    const el = await mountChat(client);
+    let allow = false;
+    const seen: string[] = [];
+    el.addEventListener('dbx-chat-ask', (e) => {
+      seen.push((e as CustomEvent<{ question: string }>).detail.question);
+      if (!allow) e.preventDefault();
+    });
+    const input = shadow(el).querySelector('textarea')!;
+    input.value = 'Held back?';
+    shadow(el).querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await flush();
+    expect(seen).toEqual(['Held back?']);
+    expect(chat).not.toHaveBeenCalled();
+    expect(messages(el)).toEqual([]);
+    expect(input.value).toBe('Held back?');
+    allow = true;
+    await el.ask(input.value);
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(input.value).toBe('');
+  });
+
   it('sends the page snapshots with the question and shows the answer as text', async () => {
     await pageWithKpi();
     const { client, chat } = fakeClient({ chat: async () => ({ answer: '<b>42</b> invoices' }) });

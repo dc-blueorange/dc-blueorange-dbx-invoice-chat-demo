@@ -17,6 +17,11 @@ export interface DbxChatProps extends CommonProps {
   placeholder?: string;
   /** Called after each answer. */
   onAnswer?: (question: string, response: ChatResponse) => void;
+  /**
+   * Called just before a question is sent; return false to hold it back (a usage limit, say). The
+   * question then stays in the box.
+   */
+  onBeforeAsk?: (question: string) => boolean | void;
 }
 
 type Entry = { id: number; kind: 'user' | 'assistant' | 'pending' | 'note' | 'error'; text: string };
@@ -28,7 +33,7 @@ type Note = { text: string; canFetchMore: boolean };
  * have loaded (fetched through the normal query route), and "Fetch more rows" extends that. The proxy's /chat route never runs a
  * query; requests for other data get a fixed reply. Answers are rendered as plain text.
  */
-export function DbxChat({ placeholder = 'Ask about the data on this page', onAnswer, ...common }: DbxChatProps) {
+export function DbxChat({ placeholder = 'Ask about the data on this page', onAnswer, onBeforeAsk, ...common }: DbxChatProps) {
   const client = useDbxClient();
   const snapshots = useDbxSnapshots();
   const collect = useDbxChatData();
@@ -113,6 +118,7 @@ export function DbxChat({ placeholder = 'Ask about the data on this page', onAns
     async (raw: string) => {
       const q = raw.trim();
       if (!q || pending || !status?.available || !client.chat) return;
+      if (onBeforeAsk?.(q) === false) return;
       fetchingRef.current?.abort();
       const controller = new AbortController();
       setPending(controller);
@@ -136,7 +142,7 @@ export function DbxChat({ placeholder = 'Ask about the data on this page', onAns
         setPending(null);
       }
     },
-    [client, collect, history, onAnswer, pages, pending, status],
+    [client, collect, history, onAnswer, onBeforeAsk, pages, pending, status],
   );
 
   const onSubmit = (e: FormEvent) => {

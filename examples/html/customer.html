@@ -39,8 +39,19 @@
 
     <h2 class="section">Ask about this customer</h2>
     <!-- Tables send the rows they have loaded (at least 1,000, then "Fetch more rows"). One customer has at most a few hundred invoices, so the chat sees all of them. -->
-    <dbx-chat heading="Ask about this customer" scope="main"></dbx-chat>
+    <!-- A local demo of metered use: each answered question uses a wish; buying more is free and fake. -->
+    <div id="wishes" class="wishes" role="status" aria-live="polite"></div>
+    <dbx-chat id="customer-chat" heading="Ask about this customer" scope="main"></dbx-chat>
   </main>
+
+  <dialog id="out-of-wishes" class="wish-dialog" aria-labelledby="out-of-wishes-title">
+    <h2 id="out-of-wishes-title">You're out of wishes</h2>
+    <p>Each question uses one wish. Would you like to buy more? You get three more wishes, so you can ask three more questions.</p>
+    <form method="dialog" class="actions">
+      <button value="cancel">Not now</button>
+      <button value="buy" class="primary" data-action="buy-wishes">Buy more wishes</button>
+    </form>
+  </dialog>
 
   <!--
     The customer's widgets. Nothing here is created until a customer is chosen, so the first query of
@@ -82,6 +93,59 @@
   </template>
 
   <script>
+    // Wishes: three to start; each answered question uses one (a failed, cancelled or refused one
+    // doesn't). With none left, the question is held back (it stays in the box) and the pop-up offers
+    // three more. Kept in this browser only: a demo, not metering. Anyone can reset it, so real limits
+    // would have to be counted and enforced per user on the proxy's /chat route.
+    (() => {
+      const KEY = 'dbx-demo-wishes';
+      const PACK = 3;
+      const meter = document.getElementById('wishes');
+      const chat = document.getElementById('customer-chat');
+      const dialog = document.getElementById('out-of-wishes');
+      let wishes = PACK;
+      try {
+        const saved = Number.parseInt(localStorage.getItem(KEY) ?? '', 10);
+        if (Number.isInteger(saved) && saved >= 0) wishes = saved;
+      } catch {}
+      const render = () => {
+        meter.classList.toggle('none', wishes === 0);
+        meter.innerHTML = '';
+        const label = document.createElement('span');
+        label.textContent = wishes === 0 ? 'No wishes left' : `${wishes} wish${wishes === 1 ? '' : 'es'} left`;
+        const stars = document.createElement('span');
+        stars.className = 'stars';
+        stars.setAttribute('aria-hidden', 'true');
+        stars.textContent = '★'.repeat(Math.min(wishes, 12));
+        meter.append(label, stars);
+      };
+      const save = () => {
+        try { localStorage.setItem(KEY, String(wishes)); } catch {}
+        render();
+      };
+      chat.addEventListener('dbx-chat-ask', (e) => {
+        if (wishes > 0) return;
+        e.preventDefault();
+        if (!dialog.open) {
+          dialog.returnValue = ''; // Escape keeps the last value: only this opening's button counts
+          dialog.showModal();
+        }
+      });
+      chat.addEventListener('dbx-chat-answer', (e) => {
+        if (e.detail.response.refused) return; // only the fixed refusal reply: no answer was given
+        wishes = Math.max(0, wishes - 1);
+        save();
+      });
+      dialog.addEventListener('close', () => {
+        if (dialog.returnValue === 'buy') {
+          wishes += PACK;
+          save();
+        }
+        chat.shadowRoot?.querySelector('textarea')?.focus();
+      });
+      render();
+    })();
+
     const picker = document.getElementById('customer');
     const view = document.getElementById('customer-view');
     const empty = document.getElementById('empty');

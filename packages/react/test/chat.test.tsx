@@ -152,6 +152,30 @@ describe('component snapshots', () => {
 });
 
 describe('DbxChat', () => {
+  it('onBeforeAsk returning false holds the question back: nothing is sent and it stays in the box', async () => {
+    const { client, chat } = makeClient({ query: () => result([[KPI_ALIAS, 'LONG']], [[42]]) });
+    let allow = false;
+    const before = vi.fn(() => allow);
+    render(
+      <DbxProvider client={client}>
+        <DbxKpi source="invoices" label="Invoices" />
+        <DbxChat heading="Ask" onBeforeAsk={before} />
+      </DbxProvider>,
+    );
+    await screen.findByText('42');
+    await ask('Held back?');
+    expect(before).toHaveBeenCalledWith('Held back?');
+    expect(chat).not.toHaveBeenCalled();
+    const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Question about the data on this page' });
+    expect(box.value).toBe('Held back?');
+    allow = true;
+    await act(async () => {
+      fireEvent.submit(box.closest('form')!);
+    });
+    await waitFor(() => expect(chat).toHaveBeenCalledTimes(1));
+    expect(box.value).toBe('');
+  });
+
   it('posts the provider snapshots and renders the answer as plain text', async () => {
     const { client, chat } = makeClient({ query: () => result([[KPI_ALIAS, 'LONG']], [[42]]), chat: async () => ({ answer: '<b>42</b> invoices' }) });
     render(
