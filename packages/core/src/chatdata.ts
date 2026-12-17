@@ -71,10 +71,33 @@ export interface TableRows {
  */
 const SORTABLE = /^(TINYINT|SMALLINT|INT|INTEGER|BIGINT|LONG|SHORT|BYTE|FLOAT|DOUBLE|REAL|DECIMAL|DEC|NUMERIC|STRING|VARCHAR|CHAR|BOOLEAN|DATE|TIMESTAMP|TIMESTAMP_NTZ|TIMESTAMP_LTZ)(?![A-Z_])/i;
 
+/** The rows fetched for one query (source, columns, filters and sort) since the last reset. */
+interface RowState {
+  key: string;
+  order: OrderBy[] | undefined;
+  columns: ColumnInfo[];
+  rows: Scalar[][];
+  done: boolean;
+  total: number | null;
+  totalKnown: boolean;
+  /** Fetch with one query from the top (the order can't be made total, so chunks could overlap). */
+  single: boolean;
+  /** The server's row limit cut a single-query fetch short. */
+  capped: boolean;
+  /** Calls for this query run one at a time, so overlapping requests never interleave appends. */
+  queue: Promise<unknown>;
+}
+
+/** Which columns can be tie-breakers, learned from a one-row probe. */
+interface ColumnTypes {
+  sortable: string[];
+  allSortable: boolean;
+}
+
 /**
- * A table's rows from the top, for the chat: fetched in chunks of `CHAT_FETCH_CHUNK`, kept between
- * questions, and extended (not re-fetched) when more are asked for. A different source, columns,
- * filters or sort, or a `reset()` (the table reloaded), starts over.
+ * A table's rows from the top, for a scrolling list and the chat: fetched in chunks of at most
+ * `CHAT_FETCH_CHUNK`, kept between calls, and extended (not re-fetched) when more are asked for. A
+ * different source, columns, filters or sort, or a `reset()` (the table reloaded), starts over.
  *
  * Chunks are separate LIMIT/OFFSET queries, so the sort is made total: after the table's own sort,
  * every other column is added as a tie-breaker. Otherwise rows that tie on the sort column could be
@@ -84,104 +107,98 @@ const SORTABLE = /^(TINYINT|SMALLINT|INT|INTEGER|BIGINT|LONG|SHORT|BYTE|FLOAT|DO
  * rejects), the order may not be total, so chunks could still repeat or skip rows. Such a table is
  * fetched in a single query from the top each time instead (one result has one order), up to the
  * server's row limit; `capped` reports when that limit stopped it.
+ *
+ * Calls for the same query are serialised; a call for another query (the list re-sorted) starts at
+ * once on its own state, so it never waits behind a long fetch for the old one.
  */
 export class TableRowCache {
   #epoch = 0;
-  #key: string | undefined;
-  #order: OrderBy[] | undefined;
-  #columns: ColumnInfo[] = [];
-  #rows: Scalar[][] = [];
-  #done = false;
-  #total: number | null = null;
-  #totalKnown = false;
-  /** Fetch with one query from the top (the order can't be made total, so chunks could overlap). */
-  #single = false;
-  /** The server's row limit cut a single-query fetch short. */
-  #capped = false;
-  /** Column types learned by the probe, kept across sorts (same source, columns and epoch). */
-  #typesKey: string | undefined;
-  #sortable: string[] = [];
-  #allSortable = true;
-  /** Calls run one at a time, so overlapping requests (prefetch + question) never interleave appends. */
-  #queue: Promise<unknown> = Promise.resolve();
+  #state: RowState | undefined;
+  /** Column types, kept across sorts (same source, columns and epoch). */
+  #types: { key: string; promise: Promise<ColumnTypes> } | undefined;
 
-  /** Forget the cached rows (call when the table reloads: refresh, new client or endpoint). */
+  /** Forget the cached rows and column types (call when the table reloads: refresh, new client or endpoint). */
   reset(): void {
     this.#epoch++;
   }
 
   get(query: QueryFn, cfg: TableConfig, sort: OrderBy | null, count: number, signal?: AbortSignal): Promise<TableRows> {
-    const run = this.#queue.catch(() => undefined).then(() => this.#get(query, cfg, sort, count, signal));
-    this.#queue = run;
+    const base = tableSpec(cfg, { sort });
+    const key = `${this.#epoch}|${JSON.stringify(base)}`;
+    if (this.#state?.key !== key) {
+      this.#state = { key, order: undefined, columns: [], rows: [], done: false, total: null, totalKnown: false, single: false, capped: false, queue: Promise.resolve() };
+    }
+    const state = this.#state;
+    const run = state.queue.catch(() => undefined).then(() => this.#get(state, query, base, count, signal));
+    state.queue = run;
     return run;
   }
 
-  async #get(query: QueryFn, cfg: TableConfig, sort: OrderBy | null, count: number, signal?: AbortSignal): Promise<TableRows> {
-    signal?.throwIfAborted();
-    const base = tableSpec(cfg, { sort });
-    const key = `${this.#epoch}|${JSON.stringify(base)}`;
-    if (key !== this.#key) {
-      this.#key = key;
-      this.#order = undefined;
-      this.#columns = [];
-      this.#rows = [];
-      this.#done = false;
-      this.#total = null;
-      this.#totalKnown = false;
-      this.#single = false;
-      this.#capped = false;
-    }
-    const totalPromise = this.#totalKnown ? null : countRows(query, base, signal);
-    totalPromise?.catch(() => undefined); // awaited below; don't report it unhandled if a row fetch throws first
-    if (!this.#order && !this.#done && this.#rows.length <= count) {
-      const typesKey = `${this.#epoch}|${JSON.stringify([base.source, base.select ?? null])}`;
-      if (typesKey !== this.#typesKey) {
-        // Learn the column types (one row) to build the tie-breakers: unsortable types (MAP, VARIANT, …)
-        // must stay out of ORDER BY whether or not the table lists its columns. Kept across sorts.
-        const columns = (await query({ ...base, limit: 1 }, { signal })).columns;
-        signal?.throwIfAborted();
+  /** The column types for `base` (one probe per source, columns and epoch; a failed probe is retried). */
+  #columnTypes(query: QueryFn, base: QuerySpec, signal?: AbortSignal): Promise<ColumnTypes> {
+    const key = `${this.#epoch}|${JSON.stringify([base.source, base.select ?? null])}`;
+    if (this.#types?.key !== key) {
+      const promise = query({ ...base, limit: 1 }, { signal }).then((res) => {
         // Only names the query validator accepts (a column like "Amount USD" would fail every chunk).
-        this.#sortable = columns.filter((c) => SORTABLE.test(c.type.trim()) && isIdentifier(c.name)).map((c) => c.name);
-        this.#allSortable = this.#sortable.length === columns.length;
-        this.#typesKey = typesKey;
-      }
-      const sorted = base.orderBy ?? [];
-      const ties = this.#sortable.filter((n) => !sorted.some((o) => o.column === n)).map((column) => ({ column, dir: 'asc' as const }));
-      this.#order = [...sorted, ...ties].slice(0, 100);
-      // A column left out of the tie-breakers may be all that tells two rows apart.
-      this.#single = !this.#allSortable || sorted.length + ties.length > 100;
+        const sortable = res.columns.filter((c) => SORTABLE.test(c.type.trim()) && isIdentifier(c.name)).map((c) => c.name);
+        return { sortable, allSortable: sortable.length === res.columns.length };
+      });
+      const entry = { key, promise };
+      this.#types = entry;
+      promise.catch(() => {
+        if (this.#types === entry) this.#types = undefined;
+      });
     }
-    if (this.#single && !this.#done && !this.#capped && this.#rows.length <= count) {
+    return this.#types!.promise;
+  }
+
+  async #get(st: RowState, query: QueryFn, base: QuerySpec, count: number, signal?: AbortSignal): Promise<TableRows> {
+    signal?.throwIfAborted();
+    const totalPromise = st.totalKnown ? null : countRows(query, base, signal);
+    totalPromise?.catch(() => undefined); // awaited below; don't report it unhandled if a row fetch throws first
+    if (!st.order && !st.done && st.rows.length <= count) {
+      // Learn the column types to build the tie-breakers: unsortable types (MAP, VARIANT, …) must stay
+      // out of ORDER BY whether or not the table lists its columns.
+      const types = await this.#columnTypes(query, base, signal);
+      signal?.throwIfAborted();
+      const sorted = base.orderBy ?? [];
+      const ties = types.sortable.filter((n) => !sorted.some((o) => o.column === n)).map((column) => ({ column, dir: 'asc' as const }));
+      st.order = [...sorted, ...ties].slice(0, 100);
+      // A column left out of the tie-breakers may be all that tells two rows apart.
+      st.single = !types.allSortable || sorted.length + ties.length > 100;
+    }
+    const orderBy = st.order?.length ? { orderBy: st.order } : {};
+    if (st.single && !st.done && !st.capped && st.rows.length <= count) {
       // One query from the top, replacing what was fetched before.
       const limit = count + 1;
-      const res = await query({ ...base, ...(this.#order?.length ? { orderBy: this.#order } : {}), limit }, { signal });
+      const res = await query({ ...base, ...orderBy, limit }, { signal });
       signal?.throwIfAborted();
-      this.#columns = res.columns;
-      this.#rows = res.rows;
-      if (res.truncated && res.rows.length < limit) this.#capped = true;
-      else if (res.rows.length < limit) this.#done = true;
+      st.columns = res.columns;
+      st.rows = res.rows;
+      if (res.truncated && res.rows.length < limit) st.capped = true;
+      else if (res.rows.length < limit) st.done = true;
     }
-    while (!this.#single && !this.#done && this.#rows.length <= count) {
+    while (!st.single && !st.done && st.rows.length <= count) {
       // One row beyond `count` tells whether more exist.
-      const limit = Math.min(CHAT_FETCH_CHUNK, count + 1 - this.#rows.length);
-      const res = await query({ ...base, ...(this.#order?.length ? { orderBy: this.#order } : {}), limit, offset: this.#rows.length }, { signal });
+      const limit = Math.min(CHAT_FETCH_CHUNK, count + 1 - st.rows.length);
+      const res = await query({ ...base, ...orderBy, limit, offset: st.rows.length }, { signal });
       signal?.throwIfAborted();
-      this.#columns = res.columns;
-      this.#rows.push(...res.rows);
-      if (res.rows.length === 0 || (res.rows.length < limit && !res.truncated)) this.#done = true;
+      st.columns = res.columns;
+      st.rows.push(...res.rows);
+      if (res.rows.length === 0 || (res.rows.length < limit && !res.truncated)) st.done = true;
     }
     if (totalPromise) {
-      this.#total = await totalPromise;
+      st.total = await totalPromise;
       // A failed count (null) is retried on the next call rather than leaving the total unknown.
-      this.#totalKnown = this.#total !== null;
+      st.totalKnown = st.total !== null;
     }
-    if (this.#done) this.#total = this.#rows.length;
+    if (st.done) st.total = st.rows.length;
     return {
-      columns: this.#columns,
-      rows: this.#rows.slice(0, count),
-      total: this.#total,
-      hasMore: this.#rows.length > count || (this.#capped && !this.#done),
-      ...(this.#capped && this.#rows.length <= count ? { capped: true } : {}),
+      columns: st.columns,
+      rows: st.rows.slice(0, count),
+      total: st.total,
+      hasMore: st.rows.length > count || (st.capped && !st.done),
+      ...(st.capped && st.rows.length <= count ? { capped: true } : {}),
     };
   }
 }

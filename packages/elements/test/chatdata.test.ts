@@ -46,8 +46,8 @@ async function mountChat(client: DbxClient): Promise<DbxChat> {
 const note = (el: Element) => shadow(el).querySelector('.note')?.textContent ?? '';
 const moreButton = (el: Element) => shadow(el).querySelector<HTMLButtonElement>('[data-action="more"]')!;
 
-describe('<dbx-chat> with paged tables', () => {
-  it('sends the first 20 pages of a table, says how much of it, and fetches 20 more on request', async () => {
+describe('<dbx-chat> with scrolling lists', () => {
+  it('sends the first 20 batches of a list, says how much of it, and fetches 20 more on request', async () => {
     const { specs } = invoices(100);
     await mount('dbx-invoice-list', { heading: 'All invoices', 'page-size': '2' });
     const { client, chat } = chatClient();
@@ -60,7 +60,7 @@ describe('<dbx-chat> with paged tables', () => {
     expect(table.summary).toMatch(/^Rows 1–40 of 100 provided/);
     expect(note(el)).toBe('Answers use data from 1 widget on this page. All invoices: 40 of 100 rows.');
     expect(moreButton(el).hidden).toBe(false);
-    // The visible page query plus one chat chunk and one count; nothing is re-fetched for the next question.
+    // The list and the chat share one cache: nothing is re-fetched for the next question.
     const before = specs.length;
     await el.ask('again');
     expect(specs.length).toBe(before);
@@ -87,7 +87,7 @@ describe('<dbx-chat> with paged tables', () => {
     expect(moreButton(el).hidden).toBe(true);
   });
 
-  it('falls back to the visible page when fetching the chat rows fails', async () => {
+  it('falls back to the rows on screen when fetching the chat rows fails', async () => {
     let fail = false;
     invoices(100, { failRows: () => fail });
     await mount('dbx-invoice-list', { heading: 'Invoices', 'page-size': '2' });
@@ -110,7 +110,7 @@ describe('<dbx-chat> with paged tables', () => {
     expect(note(el)).toBe('Answers use data from 1 widget on this page. Invoices: 40 of 100 rows.');
   });
 
-  it('Clear goes back to 20 pages', async () => {
+  it('Clear goes back to 20 batches', async () => {
     invoices(100);
     await mount('dbx-invoice-list', { 'page-size': '2' });
     const { client } = chatClient();
@@ -135,18 +135,18 @@ describe('review fixes', () => {
     expect(specs.filter((s) => !s.aggregates && (s.limit ?? 0) > 3).length).toBe(before + 1);
   });
 
-  it('a page beyond the first 20 is still sent: rows are fetched through the page on screen', async () => {
+  it('a list scrolled past the first 20 batches sends every row it has loaded', async () => {
     invoices(100);
     const list = await mount('dbx-invoice-list', { heading: 'Invoices', 'page-size': '2' });
-    (list as unknown as { state: { sort: null; page: number } }).state = { sort: null, page: 29 };
-    await list.refresh();
+    for (let i = 0; i < 29; i++) await list.loadMore();
+    expect(list.snapshot()!.rows).toHaveLength(60);
     const { client, chat } = chatClient();
     const el = await mountChat(client);
     await el.ask('what is on screen?');
     const sent = chat.mock.calls[0]![0].context[0]!;
     expect(sent.rows).toHaveLength(60);
     expect(sent.rows.at(-1)![0]).toBe('INV-59');
-    expect(sent.summary).toMatch(/^Rows 1–60 of 100 provided.*On screen: page 30 \(rows 59–60\)\./);
+    expect(sent.summary).toMatch(/^Rows 1–60 of 100 provided.*The list on screen has loaded rows 1–60\./);
   });
 
   it('a picker that failed to reload reports no selection, even after `value` changes', async () => {
@@ -167,15 +167,14 @@ describe('review fixes', () => {
 describe('second review fixes', () => {
   const chunkQueries = (specs: QuerySpec[]) => specs.filter((s) => !s.aggregates && s.offset !== undefined && (s.limit ?? 0) > 3).length;
 
-  it('paging the table keeps the chat rows cached (no re-fetch on the next question)', async () => {
+  it('scrolling the list keeps the chat rows cached (no re-fetch on the next question)', async () => {
     const { specs } = invoices(100);
     const list = await mount('dbx-invoice-list', { 'page-size': '2' });
     const { client } = chatClient();
     const el = await mountChat(client);
     await el.ask('q');
     const before = chunkQueries(specs);
-    shadow(list).querySelector<HTMLButtonElement>('[data-action="next"]')!.click();
-    await flush();
+    await list.loadMore();
     await el.ask('q2');
     expect(chunkQueries(specs)).toBe(before);
   });
@@ -195,9 +194,9 @@ describe('second review fixes', () => {
 });
 
 describe('third review fixes', () => {
-  it('sends the on-screen rows as shown when tied rows come back in another order for the chat', async () => {
-    // Every invoice shares a date: the screen query (sort only) gets them newest-id first, the chat
-    // query (sort + tie-breakers) gets them by id ascending.
+  it('the rows on screen are the first rows the chat gets, even where rows tie on the sort', async () => {
+    // Every invoice shares a date: a query sorted only by it returns them newest-id first, one with
+    // tie-breakers by id ascending. The list and the chat both use the tie-broken order.
     installFetch((spec: QuerySpec) => {
       if (spec.aggregates) return result([['n', 'LONG']], [[10]]);
       const ids = Array.from({ length: 10 }, (_, i) => i);
@@ -206,15 +205,14 @@ describe('third review fixes', () => {
       const page = ordered.slice(offset, offset + (spec.limit ?? 10));
       return result([['invoice_id', 'LONG'], ['invoice_number', 'STRING'], ['customer_name', 'STRING'], ['status', 'STRING']], page.map((i) => [i, `INV-${i}`, 'Acme', 'Open']));
     });
-    await mount('dbx-invoice-list', { heading: 'Invoices', 'page-size': '2' });
+    const list = await mount('dbx-invoice-list', { heading: 'Invoices', 'page-size': '2' });
     const { client, chat } = chatClient();
     const el = await mountChat(client);
     await el.ask('what is the first row on screen?');
     const ctx = chat.mock.calls[0]![0].context;
-    expect(ctx.map((s) => s.title)).toEqual(['Invoices', 'Invoices (on screen)']);
-    expect(ctx[1]!.rows.map((r) => r[0])).toEqual(['INV-9', 'INV-8']);
+    expect(ctx.map((s) => s.title)).toEqual(['Invoices']);
+    expect(ctx[0]!.rows.slice(0, 2)).toEqual(list.snapshot()!.rows);
     expect(ctx[0]!.rows[0]![0]).toBe('INV-0');
-    expect(note(el)).toBe('Answers use data from 1 widget on this page.');
   });
 
   it('a failed fetch shows in the note and Fetch more retries', async () => {
@@ -317,12 +315,12 @@ describe('<dbx-picker>', () => {
 });
 
 describe('fifth review fixes', () => {
-  it('paging while the chat rows load describes the page now on screen, not the one paged away from', async () => {
+  it('sorting while the chat rows load describes the list now on screen, not the one sorted away from', async () => {
     let release!: () => void;
     let gate: Promise<void> | null = null;
     installFetch(async (spec: QuerySpec) => {
       if (spec.aggregates) return result([['n', 'LONG']], [[100]]);
-      // Hold the chat fetch (the screen asks for a page plus one row).
+      // Hold the chat fetch (the list asks for a batch plus one row).
       if (gate && (spec.limit ?? 0) > 3) await gate;
       const offset = spec.offset ?? 0;
       const n = Math.max(0, Math.min(spec.limit ?? 100, 100 - offset));
@@ -335,16 +333,15 @@ describe('fifth review fixes', () => {
     gate = new Promise((r) => (release = () => r()));
     const pending = list.chatData(20);
     await flush();
-    shadow(list).querySelector<HTMLButtonElement>('[data-action="next"]')!.click();
-    await flush();
-    expect(list.snapshot()?.rows.map((r) => r[0])).toEqual(['INV-2', 'INV-3']);
+    shadow(list).querySelector<HTMLButtonElement>('th button[data-column="invoice_number"]')!.click();
+    await flush(8);
+    expect(list.tableState.sort).toEqual({ column: 'invoice_number', dir: 'asc' });
     gate = null;
     release();
     const d = (await pending)!;
     expect(d.snapshot.rows).toHaveLength(40);
-    expect(d.snapshot.summary).toContain('On screen: page 2 (rows 3–4).');
-    expect(d.onScreenDiffers).toBe(false);
-    expect(d.onScreen!.rows.map((r) => r[0])).toEqual(['INV-2', 'INV-3']);
+    expect(d.snapshot.summary).toContain('The list on screen has loaded rows 1–2.');
+    expect(d.snapshot.summary).toMatch(/Sorted by Invoice #? ?\w* ?ascending\./);
   });
 });
 
@@ -382,7 +379,7 @@ describe('seventh review fixes', () => {
     expect(note(el)).toBe('Answers use data from 1 widget on this page.');
   });
 
-  it('a chat fetch that fails after the table paged falls back to the page on screen now', async () => {
+  it('a chat fetch that fails after the list sorted falls back to the rows on screen now', async () => {
     let release!: () => void;
     let gate: Promise<void> | null = null;
     installFetch(async (spec: QuerySpec) => {
@@ -393,9 +390,12 @@ describe('seventh review fixes', () => {
       }
       const offset = spec.offset ?? 0;
       const n = Math.max(0, Math.min(spec.limit ?? 100, 100 - offset));
+      const ids = Array.from({ length: n }, (_, k) => offset + k);
+      // Sorted by invoice number descending, the list starts from the other end.
+      const desc = spec.orderBy?.[0]?.column === 'invoice_number' && spec.orderBy[0].dir === 'desc';
       return result(
         [['invoice_id', 'LONG'], ['invoice_number', 'STRING'], ['customer_name', 'STRING'], ['status', 'STRING']],
-        Array.from({ length: n }, (_, k) => [offset + k, `INV-${offset + k}`, 'Acme', 'Open']),
+        ids.map((i) => (desc ? 99 - i : i)).map((i) => [i, `INV-${i}`, 'Acme', 'Open']),
       );
     });
     const list = await mount('dbx-invoice-list', { heading: 'Invoices', 'page-size': '2' });
@@ -403,14 +403,17 @@ describe('seventh review fixes', () => {
     const pending = list.chatData(20);
     await flush();
     gate = null;
-    shadow(list).querySelector<HTMLButtonElement>('[data-action="next"]')!.click();
-    await flush();
-    expect(list.snapshot()?.rows.map((r) => r[0])).toEqual(['INV-2', 'INV-3']);
+    const header = () => shadow(list).querySelector<HTMLButtonElement>('th button[data-column="invoice_number"]')!;
+    header().click();
+    await flush(8);
+    header().click();
+    await flush(8);
+    expect(list.snapshot()?.rows.map((r) => r[0])).toEqual(['INV-99', 'INV-98']);
     gate = new Promise((r) => r()); // the held chat fetch now fails
     release();
     const d = (await pending)!;
     expect(d.coverage?.failed).toBe(true);
-    expect(d.snapshot.rows.map((r) => r[0])).toEqual(['INV-2', 'INV-3']);
+    expect(d.snapshot.rows.map((r) => r[0])).toEqual(['INV-99', 'INV-98']);
   });
 
   it('a chart with exactly its limit of categories is not described as partial', async () => {

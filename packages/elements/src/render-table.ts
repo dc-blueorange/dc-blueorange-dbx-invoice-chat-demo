@@ -22,7 +22,6 @@ export interface RenderTableOptions {
 /** Render a scrollable HTML table. Pure DOM; all values go through textContent. */
 export function renderTable(o: RenderTableOptions): HTMLDivElement {
   const visible = o.columns.map((c, i) => ({ c, i })).filter(({ c }) => !o.hidden?.has(c.name));
-  const fmtOpts = { locale: o.locale, currency: o.currency };
 
   const headRow = h('tr');
   for (const { c } of visible) {
@@ -38,7 +37,22 @@ export function renderTable(o: RenderTableOptions): HTMLDivElement {
   }
 
   const body = h('tbody');
-  o.rows.forEach((row, ri) => {
+  body.append(...renderRows(o, o.rows, 0));
+
+  const table = h('table', { part: 'table' }, o.caption ? h('caption', { class: 'sr-only' }, o.caption) : null, h('thead', {}, headRow), body);
+  return h('div', { class: 'scroll' }, table);
+}
+
+
+/**
+ * Table rows for `rows`, the first of which is row `start` of the list (for selection and the
+ * index passed to `onRowClick`). Used for the first render and to append batches as a list scrolls.
+ */
+export function renderRows(o: RenderTableOptions, rows: Scalar[][], start: number): HTMLTableRowElement[] {
+  const visible = o.columns.map((c, i) => ({ c, i })).filter(({ c }) => !o.hidden?.has(c.name));
+  const fmtOpts = { locale: o.locale, currency: o.currency };
+  return rows.map((row, k) => {
+    const ri = start + k;
     const tr = h('tr', { part: 'row' });
     if (o.onRowClick) {
       const obj = Object.fromEntries(o.columns.map((c, i) => [c.name, row[i] ?? null]));
@@ -59,10 +73,6 @@ export function renderTable(o: RenderTableOptions): HTMLDivElement {
       const numeric = isNumericType(c.type) && fmt !== 'text';
       tr.append(h('td', { class: numeric ? 'num' : o.wrap?.has(c.name) ? 'wrap' : null }, custom ?? formatValue(value, fmt, fmtOpts)));
     }
-    body.append(tr);
+    return tr;
   });
-
-  const table = h('table', { part: 'table' }, o.caption ? h('caption', { class: 'sr-only' }, o.caption) : null, h('thead', {}, headRow), body);
-  return h('div', { class: 'scroll' }, table);
 }
-

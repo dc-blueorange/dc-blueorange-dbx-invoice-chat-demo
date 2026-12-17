@@ -58,7 +58,7 @@ describe('widget snapshots', () => {
     expect(el.snapshot()).toEqual({ widget: 'dbx-chart', title: 'Overdue by customer', summary: 'No data', columns: [], rows: [] });
   });
 
-  it('table reports the visible page with labels, paging, sort and filters; then empty; then null on error', async () => {
+  it('table reports the rows loaded with labels, sort and filters; then empty; then null on error', async () => {
     let mode: 'data' | 'empty' | 'error' = 'data';
     installFetch((spec) =>
       mode === 'error'
@@ -76,13 +76,13 @@ describe('widget snapshots', () => {
     expect(el.snapshot()).toEqual({
       widget: 'dbx-table',
       title: 'Invoices',
-      summary: 'Rows 1–2 shown; more rows exist on other pages. Sorted by Total amount descending. Filtered: Status = Overdue.',
+      summary: 'Rows 1–2 shown; more rows load as the list scrolls. Sorted by Total amount descending. Filtered: Status = Overdue.',
       columns: ['Invoice number', 'Total amount'],
       rows: [['INV-0', '$0.00'], ['INV-1', '$10.00']],
     });
     mode = 'empty';
     el.setAttribute('filters', '[{"column":"status","op":"=","value":"Paid"}]');
-    await flush();
+    await flush(8);
     expect(el.snapshot()).toEqual({ widget: 'dbx-table', title: 'Invoices', summary: 'No data', columns: [], rows: [] });
     mode = 'error';
     await el.refresh();

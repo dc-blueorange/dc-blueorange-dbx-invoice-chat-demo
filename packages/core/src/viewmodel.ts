@@ -546,3 +546,21 @@ export function invoiceDetailView(header: QueryResult, lines: QueryResult): Invo
 export function statusToken(status: Scalar): string {
   return String(status ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 }
+
+/**
+ * Which rows of a scrolling list are in view: indices `first` to `end` (exclusive) of the rows whose
+ * boxes overlap the visible part of the scroll area (below its sticky header). Positions are any
+ * consistent coordinates (e.g. getBoundingClientRect). Null when nothing is laid out (hidden, or no
+ * layout as in tests).
+ */
+export function rowsInView(view: { top: number; bottom: number }, rows: { top: number; bottom: number }[]): { first: number; end: number } | null {
+  if (view.bottom <= view.top) return null;
+  let first = -1;
+  let end = -1;
+  rows.forEach((r, i) => {
+    if (r.bottom <= r.top || r.bottom <= view.top || r.top >= view.bottom) return;
+    if (first < 0) first = i;
+    end = i + 1;
+  });
+  return first < 0 ? null : { first, end };
+}

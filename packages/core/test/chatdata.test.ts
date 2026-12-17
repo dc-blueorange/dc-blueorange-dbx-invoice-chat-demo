@@ -187,6 +187,22 @@ describe('TableRowCache concurrency', () => {
     expect(rowCalls()).toHaveLength(1);
   });
 
+  it('a call for another sort starts at once instead of waiting behind a long fetch for the old one', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const { query: inner } = source(1_000);
+    const query: QueryFn = async (spec, o) => {
+      if (!spec.aggregates && spec.orderBy?.[0]?.dir === 'desc' && (spec.limit ?? 0) > 100) await held;
+      return inner(spec, o);
+    };
+    const cache = new TableRowCache();
+    const slow = cache.get(query, cfg, null, 400); // the default sort (desc), held
+    const resorted = await cache.get(query, cfg, { column: 'i', dir: 'asc' }, 10);
+    expect(resorted.rows.map((r) => r[0])).toEqual(Array.from({ length: 10 }, (_, i) => i));
+    release();
+    await expect(slow).resolves.toMatchObject({ hasMore: true });
+  });
+
   it('an aborted call does not break the next one', async () => {
     const { query } = source(1_000);
     const cache = new TableRowCache();

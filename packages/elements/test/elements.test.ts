@@ -1,7 +1,7 @@
-import { CHART_ALIAS, KPI_ALIAS } from '@dbx-widgets/core';
+import { CHART_ALIAS, KPI_ALIAS, type QuerySpec } from '@dbx-widgets/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { configure, DbxChart, DbxInvoiceDetail, DbxInvoiceList, DbxKpi, DbxPicker, DbxTable, ELEMENTS } from '../src/index.js';
-import { flush, installFetch, mount, result, shadow, text } from './helpers.js';
+import { flush, installFetch, mount, result, rowSpecs, shadow, stubIntersectionObserver, text } from './helpers.js';
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -30,27 +30,39 @@ describe('registration', () => {
 });
 
 describe('<dbx-table>', () => {
+  const COLS: [string, string][] = [['invoice_id', 'STRING'], ['total_amount', 'DECIMAL']];
   const rows = (n: number, offset = 0) => Array.from({ length: n }, (_, i) => [`INV-${offset + i}`, (offset + i) * 10]);
-  const page = (spec: { limit?: number; offset?: number }) => {
+  /** A source of `total` rows answering the probe, COUNT and batch queries. */
+  const source = (total = 5) => (spec: QuerySpec) => {
+    if (spec.aggregates) return result([['n', 'LONG']], [[total]]);
     const off = spec.offset ?? 0;
-    return result([['invoice_id', 'STRING'], ['total_amount', 'DECIMAL']], rows(Math.min(spec.limit ?? 0, Math.max(0, 5 - off)), off));
+    return result(COLS, rows(Math.min(spec.limit ?? total, Math.max(0, total - off)), off));
   };
+  const more = (el: Element) => shadow(el).querySelector<HTMLButtonElement>('[data-action="more"]')!;
+  const footer = (el: Element) => shadow(el).querySelector<HTMLElement>('.footer')!;
 
   it('shows a loading state, then data with formatted numbers', async () => {
-    let resolve!: (r: ReturnType<typeof page>) => void;
-    installFetch(() => new Promise((r) => (resolve = r)));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    installFetch(async (spec) => {
+      await gate;
+      return spec.aggregates ? result([['n', 'LONG']], [[1]]) : result(COLS, [['INV-1', 1234.5]]);
+    });
     const el = await mount('dbx-table', { source: 'invoices', heading: 'Invoices', formats: 'total_amount:currency' });
     expect(text(el)).toContain('Loading…');
-    resolve(result([['invoice_id', 'STRING'], ['total_amount', 'DECIMAL']], [['INV-1', 1234.5]]));
-    await flush();
+    release();
+    await flush(8);
     expect(text(el)).toContain('Invoices');
     expect(text(el)).toContain('INV-1');
     expect(text(el)).toContain('$1,234.50');
     expect(shadow(el).querySelector('td.num')).not.toBeNull();
+    // Everything fit in the first batch: no footer, nothing to load.
+    expect(footer(el).hidden).toBe(true);
+    expect(more(el).hidden).toBe(true);
   });
 
-  it('builds the QuerySpec from attributes, and re-queries when they change', async () => {
-    const f = installFetch(page);
+  it('builds the batch query from attributes (with tie-breakers), and re-queries when they change', async () => {
+    const f = installFetch(source(5));
     const el = await mount('dbx-table', {
       source: 'invoices',
       columns: 'invoice_id, total_amount',
@@ -59,60 +71,118 @@ describe('<dbx-table>', () => {
       'page-size': '2',
     });
     expect(f.urls[0]).toBe('/api/dbx/query');
-    expect(f.specs[0]).toEqual({
+    expect(rowSpecs(f.specs)[0]).toEqual({
       source: 'invoices',
       select: ['invoice_id', 'total_amount'],
       filters: [{ column: 'status', op: '=', value: 'OPEN' }],
-      orderBy: [{ column: 'total_amount', dir: 'desc' }],
+      orderBy: [{ column: 'total_amount', dir: 'desc' }, { column: 'invoice_id', dir: 'asc' }],
       limit: 3,
       offset: 0,
     });
+    // The footer counts against the total.
+    expect(shadow(el).querySelector('.footer .status')!.textContent).toBe('Showing 2 of 5 rows');
     el.setAttribute('source', 'payments');
     el.setAttribute('page-size', '4'); // coalesced into one reload
-    await flush();
-    expect(f.specs).toHaveLength(2);
-    expect(f.specs[1]).toMatchObject({ source: 'payments', limit: 5 });
+    await flush(8);
+    expect(rowSpecs(f.specs)).toHaveLength(2);
+    expect(rowSpecs(f.specs)[1]).toMatchObject({ source: 'payments', limit: 5, offset: 0 });
   });
 
-  it('sorts via header clicks (asc → desc → off) and paginates', async () => {
-    const f = installFetch(page);
+  it('loads the next batch when the end of the list scrolls near, and stops at the last row', async () => {
+    const io = stubIntersectionObserver();
+    const f = installFetch(source(5));
     const el = await mount('dbx-table', { source: 'invoices', 'page-size': '2' });
+    expect(io.live()).toHaveLength(1);
+    expect(io.live()[0]!.options).toMatchObject({ rootMargin: '0px 0px 200px 0px' });
+    expect(shadow(el).querySelectorAll('tbody tr')).toHaveLength(2);
+    io.trigger();
+    await flush(8);
+    expect(shadow(el).querySelectorAll('tbody tr')).toHaveLength(4);
+    // The first batch fetched one look-ahead row (to know more exist), so this one continues after it.
+    expect(rowSpecs(f.specs).at(-1)).toMatchObject({ offset: 3, limit: 2 });
+    io.trigger();
+    await flush(8);
+    const ids = [...shadow(el).querySelectorAll('tbody tr td:first-child')].map((td) => td.textContent);
+    expect(ids).toEqual(['INV-0', 'INV-1', 'INV-2', 'INV-3', 'INV-4']);
+    // All loaded: no observer left, and the footer says how many.
+    expect(io.live()).toHaveLength(0);
+    expect(more(el).hidden).toBe(true);
+    expect(shadow(el).querySelector('.footer .status')!.textContent).toBe('Showing 5 rows');
+    // Not in view: nothing loads.
+    const calls = f.specs.length;
+    io.trigger(false);
+    await flush();
+    expect(f.specs).toHaveLength(calls);
+  });
+
+  it('appends rows in place: the rows already shown are the same elements', async () => {
+    stubIntersectionObserver();
+    installFetch(source(5));
+    const el = await mount('dbx-table', { source: 'invoices', 'page-size': '2' });
+    const first = shadow(el).querySelector('tbody tr');
+    await el.loadMore();
+    expect(shadow(el).querySelector('tbody tr')).toBe(first);
+    expect(shadow(el).querySelectorAll('tbody tr')).toHaveLength(4);
+  });
+
+  it('Load more works without an IntersectionObserver, one batch at a time', async () => {
+    const f = installFetch(source(5));
+    const el = await mount('dbx-table', { source: 'invoices', 'page-size': '2' });
+    more(el).click();
+    more(el).click(); // ignored while the first is loading
+    await flush(8);
+    expect(rowSpecs(f.specs).filter((s) => s.offset === 3)).toHaveLength(1);
+    expect(shadow(el).querySelectorAll('tbody tr')).toHaveLength(4);
+  });
+
+  it('a failed batch keeps the rows shown and offers a retry', async () => {
+    let fail = false;
+    installFetch((spec) => (fail && spec.offset ? { status: 502, body: { error: 'Warehouse busy' } } : source(5)(spec)));
+    const el = await mount('dbx-table', { source: 'invoices', 'page-size': '2' });
+    fail = true;
+    await el.loadMore();
+    expect(shadow(el).querySelectorAll('tbody tr')).toHaveLength(2);
+    expect(shadow(el).querySelector('.footer .status')!.textContent).toBe("Couldn't load more rows: Warehouse busy");
+    expect(more(el).textContent).toBe('Retry');
+    fail = false;
+    more(el).click();
+    await flush(8);
+    expect(shadow(el).querySelectorAll('tbody tr')).toHaveLength(4);
+    expect(more(el).textContent).toBe('Load more');
+  });
+
+  it('sorts via header clicks (asc → desc → off), starting again from the top', async () => {
+    const f = installFetch(source(5));
+    const el = await mount('dbx-table', { source: 'invoices', 'page-size': '2' });
+    await el.loadMore();
+    expect(shadow(el).querySelectorAll('tbody tr')).toHaveLength(4);
     const header = () => shadow(el).querySelector<HTMLButtonElement>('th button[data-column="total_amount"]')!;
     header().click();
-    await flush();
-    expect(f.specs.at(-1)).toMatchObject({ orderBy: [{ column: 'total_amount', dir: 'asc' }], offset: 0 });
+    await flush(8);
+    expect(rowSpecs(f.specs).at(-1)).toMatchObject({ orderBy: [{ column: 'total_amount', dir: 'asc' }, { column: 'invoice_id', dir: 'asc' }], offset: 0, limit: 3 });
+    expect(shadow(el).querySelectorAll('tbody tr')).toHaveLength(2);
     expect(shadow(el).querySelector('th[aria-sort="ascending"]')).not.toBeNull();
+    expect(el.tableState).toEqual({ sort: { column: 'total_amount', dir: 'asc' } });
     header().click();
-    await flush();
-    expect(f.specs.at(-1)).toMatchObject({ orderBy: [{ column: 'total_amount', dir: 'desc' }] });
+    await flush(8);
+    expect(rowSpecs(f.specs).at(-1)!.orderBy![0]).toEqual({ column: 'total_amount', dir: 'desc' });
     header().click();
-    await flush();
-    expect(f.specs.at(-1)!.orderBy).toBeUndefined();
-
-    const next = () => shadow(el).querySelector<HTMLButtonElement>('[data-action="next"]')!;
-    const prev = () => shadow(el).querySelector<HTMLButtonElement>('[data-action="prev"]')!;
-    expect(prev().disabled).toBe(true);
-    next().click();
-    await flush();
-    expect(f.specs.at(-1)).toMatchObject({ offset: 2, limit: 3 });
-    expect(text(el)).toContain('Page 2');
-    next().click();
-    await flush();
-    expect(next().disabled).toBe(true); // 5 rows total: page 3 has 1 row
-    prev().click();
-    await flush();
-    expect(f.specs.at(-1)).toMatchObject({ offset: 2 });
-    expect(el.tableState.page).toBe(1);
+    await flush(8);
+    expect(rowSpecs(f.specs).at(-1)!.orderBy).toEqual([{ column: 'invoice_id', dir: 'asc' }, { column: 'total_amount', dir: 'asc' }]);
+    // The column types were learned once: sorting doesn't probe again.
+    expect(f.specs.filter((s) => !s.aggregates && s.offset === undefined)).toHaveLength(1);
   });
 
-  it('shows empty, truncated and error states', async () => {
+  it('shows empty, server-row-limit and error states', async () => {
     installFetch(() => result([['a', 'INT']], []));
     const empty = await mount('dbx-table', { source: 's' });
     expect(text(empty)).toContain('No data');
 
-    installFetch(() => result([['a', 'INT']], [[1]], true));
-    const trunc = await mount('dbx-table', { source: 's' });
-    expect(text(trunc)).toContain('truncated');
+    // A column that can't be sorted: one query from the top, which the server's row limit cuts short.
+    installFetch((spec) => (spec.aggregates ? result([['n', 'LONG']], [[9_000]]) : result([['a', 'INT'], ['m', 'MAP<STRING,STRING>']], [[1, null]], spec.limit !== 1)));
+    const capped = await mount('dbx-table', { source: 's' });
+    expect(text(capped)).toContain('Showing 1 of 9,000 rows. The server row limit stopped the list');
+    expect(more(capped).hidden).toBe(true);
 
     installFetch(() => ({ status: 404, body: { error: "Unknown source 'nope'", code: 'UNKNOWN_SOURCE' } }));
     const errors: unknown[] = [];
@@ -123,7 +193,7 @@ describe('<dbx-table>', () => {
   });
 
   it('reports configuration errors without querying', async () => {
-    const f = installFetch(page);
+    const f = installFetch(source());
     const bad = await mount('dbx-table', { source: 'invoices', filters: '{not json' });
     expect(text(bad)).toContain('filters attribute is not valid JSON');
     const missing = await mount('dbx-table', {});
@@ -150,12 +220,13 @@ describe('<dbx-table>', () => {
   });
 
   it('uses the endpoint attribute, then the global config', async () => {
-    const f = installFetch(page);
+    const f = installFetch(source());
     await mount('dbx-table', { source: 's', endpoint: 'https://proxy.test/api/dbx/' });
     expect(f.urls[0]).toBe('https://proxy.test/api/dbx/query');
     configure({ endpoint: '/custom' });
+    const n = f.urls.length;
     await mount('dbx-table', { source: 's' });
-    expect(f.urls[1]).toBe('/custom/query');
+    expect(f.urls[n]).toBe('/custom/query');
   });
 
   it('aborts the in-flight request when removed, and ignores stale responses', async () => {
@@ -169,12 +240,12 @@ describe('<dbx-table>', () => {
   it('a slow first response cannot overwrite a newer one', async () => {
     let first!: (r: ReturnType<typeof result>) => void;
     let call = 0;
-    installFetch(() => (call++ === 0 ? new Promise((r) => (first = r)) : result([['v', 'STRING']], [['new']])));
+    installFetch((spec) => (spec.aggregates ? result([['n', 'LONG']], [[1]]) : call++ === 0 ? new Promise((r) => (first = r)) : result([['v', 'STRING']], [['new']])));
     const el = await mount('dbx-table', { source: 'a' });
     el.setAttribute('source', 'b');
-    await flush();
+    await flush(8);
     first(result([['v', 'STRING']], [['old']]));
-    await flush();
+    await flush(8);
     expect(text(el)).toContain('new');
     expect(text(el)).not.toContain('old');
   });
@@ -321,13 +392,14 @@ describe('<dbx-invoice-list>', () => {
   it('queries the invoices preset with filters and renders badges, hiding the id column', async () => {
     const f = installFetch(() => INVOICES);
     const el = await mount('dbx-invoice-list', { status: 'PAST_DUE', 'page-size': '10' });
-    expect(f.specs[0]).toMatchObject({
+    expect(rowSpecs(f.specs)[0]).toMatchObject({
       source: 'invoices',
       select: ['invoice_id', 'invoice_number', 'customer_name', 'invoice_date', 'due_date', 'total_amount', 'balance_due', 'status'],
       filters: [{ column: 'status', op: '=', value: 'PAST_DUE' }],
-      orderBy: [{ column: 'invoice_date', dir: 'desc' }],
       limit: 11,
+      offset: 0,
     });
+    expect(rowSpecs(f.specs)[0]!.orderBy![0]).toEqual({ column: 'invoice_date', dir: 'desc' });
     expect(shadow(el).querySelectorAll('thead th')).toHaveLength(7);
     expect(shadow(el).querySelector('.badge.past-due')?.textContent).toBe('PAST DUE');
     expect(text(el)).toContain('$1,000.00');
@@ -359,14 +431,31 @@ describe('<dbx-invoice-list>', () => {
     expect(events[0]).toMatchObject({ invoiceId: 'INV-2', invoice: { customer_name: 'Blue' } });
     expect(el.getAttribute('selected')).toBe('INV-2');
     expect(shadow(el).querySelectorAll('tbody tr')[1]!.getAttribute('aria-selected')).toBe('true');
-    expect(f.specs).toHaveLength(1);
+    expect(rowSpecs(f.specs)).toHaveLength(1);
+  });
+
+  it('keeps the selection on rows appended as the list scrolls', async () => {
+    const many = (spec: QuerySpec) => {
+      if (spec.aggregates) return result([['n', 'LONG']], [[6]]);
+      const off = spec.offset ?? 0;
+      const all = Array.from({ length: 6 }, (_, i) => [`INV-${i}`, `N-${i}`, 'Acme', '2026-12-01', '2027-01-01', 10, 10, 'Open']);
+      return result(INVOICE_COLS, all.slice(off, off + (spec.limit ?? 6)));
+    };
+    installFetch(many);
+    const el = await mount('dbx-invoice-list', { 'page-size': '2', selected: 'INV-3' });
+    expect(shadow(el).querySelectorAll('tbody tr[aria-selected="true"]')).toHaveLength(0);
+    await el.loadMore();
+    expect(shadow(el).querySelectorAll('tbody tr')[3]!.getAttribute('aria-selected')).toBe('true');
+    el.setAttribute('selected', 'INV-0');
+    expect(shadow(el).querySelectorAll('tbody tr')[0]!.getAttribute('aria-selected')).toBe('true');
+    expect(shadow(el).querySelectorAll('tbody tr[aria-selected="true"]')).toHaveLength(1);
   });
 
   it('supports column remapping and shows an empty state', async () => {
     const f = installFetch(() => result([['open_amount', 'DECIMAL']], []));
     const el = await mount('dbx-invoice-list', { 'column-map': '{"balance":"open_amount"}', source: 'fact_invoices' });
-    expect(f.specs[0]!.select).toContain('open_amount');
-    expect(f.specs[0]!.source).toBe('fact_invoices');
+    expect(f.specs.at(-1)!.select).toContain('open_amount');
+    expect(f.specs.at(-1)!.source).toBe('fact_invoices');
     expect(text(el)).toContain('No invoices found');
     expect(text(await mount('dbx-invoice-list', { 'column-map': '[1]' }))).toContain('column-map attribute must be a JSON object');
   });
