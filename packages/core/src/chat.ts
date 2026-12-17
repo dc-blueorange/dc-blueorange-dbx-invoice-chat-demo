@@ -53,16 +53,16 @@ export const CHAT_LIMITS = {
   turnChars: 4_000,
   /** Hard rejects: far beyond anything the components send. */
   maxWidgets: 100,
-  maxRowsPerWidget: 1_000,
+  maxRowsPerWidget: 5_000,
   maxColumns: 100,
   /** Trimming targets applied by limitSnapshots. */
   widgets: 30,
-  rowsPerWidget: 200,
+  rowsPerWidget: 2_000,
   cellChars: 200,
   textChars: 500,
   /** Budget for the whole request body's question + history + context, in UTF-8 bytes. */
-  requestBytes: 300 * 1024,
-  contextBytes: 200 * 1024,
+  requestBytes: 500 * 1024,
+  contextBytes: 400 * 1024,
 } as const;
 
 const encoder = new TextEncoder();
@@ -83,7 +83,7 @@ function note(summary: string | undefined, extra: string): string {
 }
 
 /**
- * Trim snapshots to the chat budget: at most 30 widgets, 200 rows each, 200-char cells, and a
+ * Trim snapshots to the chat budget: at most 30 widgets, 2,000 rows each, 200-char cells, and a
  * total size that leaves room for `reservedBytes` (question + history) within the request budget.
  * Beyond that, rows are dropped from the largest widget first, then whole widgets from the end.
  * Every widget that lost data says so in its summary.
@@ -241,7 +241,8 @@ export function chartSnapshot(opts: { title?: string; type: string; xLabel: stri
   };
 }
 
-function describeFilter(f: Filter, label: (c: string) => string): string {
+/** A filter as readable text, with columns shown by their labels. */
+export function describeFilter(f: Filter, label: (c: string) => string): string {
   const col = label(f.column);
   if (f.op === 'is_null') return `${col} is empty`;
   if (f.op === 'not_null') return `${col} is not empty`;

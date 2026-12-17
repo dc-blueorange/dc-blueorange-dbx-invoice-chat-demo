@@ -226,15 +226,15 @@ describe('POST /chat', () => {
     expect((await res.json()).code).toBe('INVALID_CHAT_REQUEST');
   });
 
-  it('accepts bodies above 32kb on /chat, trims them, and rejects above 320kb', async () => {
+  it('accepts bodies above 32kb on /chat, trims them, and rejects above 520kb', async () => {
     const chat = fakeModel(async (req) => ({ answer: String(req.context[0]!.rows.length) }));
     const base = await start({ chat });
-    const rows = Array.from({ length: 900 }, (_, i) => [`customer ${i} `.repeat(4), i]);
+    const rows = Array.from({ length: 2500 }, (_, i) => [`customer ${i} `.repeat(4), i]);
     const big = { question: 'q', context: [{ widget: 'dbx-table', columns: ['a', 'b'], rows }] };
     const res = await post(`${base}/chat`, big);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ answer: '200' });
-    const tooBig = { question: 'q', context: [{ widget: 'dbx-table', columns: ['a'], rows: Array.from({ length: 900 }, () => ['x'.repeat(400)]) }] };
+    expect(await res.json()).toEqual({ answer: '2000' });
+    const tooBig = { question: 'q', context: [{ widget: 'dbx-table', columns: ['a'], rows: Array.from({ length: 1500 }, () => ['x'.repeat(400)]) }] };
     expect((await post(`${base}/chat`, tooBig)).status).toBe(413);
     // /query keeps its 32kb limit.
     expect((await post(`${base}/query`, { source: 'invoices', select: Array.from({ length: 3000 }, () => 'invoice_number') })).status).toBe(413);

@@ -73,9 +73,9 @@ describe('limitSnapshots', () => {
   });
 
   it('caps rows per widget and says so', () => {
-    const [out] = limitSnapshots([snap(500)]);
+    const [out] = limitSnapshots([snap(2500)]);
     expect(out!.rows).toHaveLength(CHAT_LIMITS.rowsPerWidget);
-    expect(out!.summary).toMatch(/trimmed to 200 of 500 rows/);
+    expect(out!.summary).toMatch(/trimmed to 2000 of 2500 rows/);
   });
 
   it('caps widget count and cell length', () => {

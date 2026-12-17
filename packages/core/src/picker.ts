@@ -1,0 +1,78 @@
+import type { WidgetSnapshot } from './chat.js';
+import { CHAT_FETCH_CHUNK, type QueryFn } from './chatdata.js';
+import type { Filter, Scalar } from './types.js';
+
+/** A picker loads at most this many options. */
+export const PICKER_MAX_OPTIONS = 5_000;
+
+export interface PickerConfig {
+  source: string;
+  /** Column whose value is selected (e.g. customer_id). */
+  valueColumn: string;
+  /** Column shown to the user (e.g. customer_name). Defaults to valueColumn. */
+  labelColumn?: string;
+  filters?: Filter[];
+}
+
+export interface PickerOption {
+  value: Scalar;
+  /** Label as shown; duplicates get the value appended so every option is distinguishable. */
+  label: string;
+}
+
+/** Every option (up to PICKER_MAX_OPTIONS), sorted by label, fetched in chunks under the server row cap. */
+export async function loadPickerOptions(query: QueryFn, cfg: PickerConfig, signal?: AbortSignal): Promise<{ options: PickerOption[]; truncated: boolean }> {
+  const label = cfg.labelColumn ?? cfg.valueColumn;
+  const select = [...new Set([cfg.valueColumn, label])];
+  const rows: Scalar[][] = [];
+  let done = false;
+  while (!done && rows.length < PICKER_MAX_OPTIONS) {
+    const limit = Math.min(CHAT_FETCH_CHUNK, PICKER_MAX_OPTIONS + 1 - rows.length);
+    const res = await query(
+      {
+        source: cfg.source,
+        select,
+        ...(cfg.filters?.length ? { filters: cfg.filters } : {}),
+        orderBy: [{ column: label, dir: 'asc' }, ...(label !== cfg.valueColumn ? [{ column: cfg.valueColumn, dir: 'asc' as const }] : [])],
+        limit,
+        offset: rows.length,
+      },
+      { signal },
+    );
+    signal?.throwIfAborted();
+    const vi = res.columns.findIndex((c) => c.name === cfg.valueColumn);
+    const li = res.columns.findIndex((c) => c.name === label);
+    rows.push(...res.rows.map((r) => [r[vi] ?? null, r[li] ?? null]));
+    if (res.rows.length === 0 || (res.rows.length < limit && !res.truncated)) done = true;
+  }
+  const truncated = rows.length > PICKER_MAX_OPTIONS;
+  const kept = rows.slice(0, PICKER_MAX_OPTIONS).filter(([v]) => v !== null);
+  const counts = new Map<string, number>();
+  for (const [, l] of kept) counts.set(String(l ?? ''), (counts.get(String(l ?? '')) ?? 0) + 1);
+  const options = kept.map(([value, l]) => {
+    const text = l === null || l === '' ? String(value) : String(l);
+    return { value: value as Scalar, label: (counts.get(String(l ?? '')) ?? 0) > 1 ? `${text} (${String(value)})` : text };
+  });
+  return { options, truncated };
+}
+
+/** Options whose label contains every word of `search` (case-insensitive). */
+export function filterOptions(options: PickerOption[], search: string): PickerOption[] {
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return options;
+  return options.filter((o) => {
+    const label = o.label.toLowerCase();
+    return words.every((w) => label.includes(w));
+  });
+}
+
+/** What a picker tells the chat: which value is selected (the page's other widgets are filtered by it). */
+export function pickerSnapshot(opts: { title?: string; selected: PickerOption | null }): WidgetSnapshot {
+  return {
+    widget: 'dbx-picker',
+    ...(opts.title ? { title: opts.title } : {}),
+    summary: opts.selected ? `Selected: ${opts.selected.label}.` : 'Nothing selected.',
+    columns: [],
+    rows: [],
+  };
+}

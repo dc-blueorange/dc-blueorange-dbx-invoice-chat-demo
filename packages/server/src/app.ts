@@ -35,7 +35,7 @@ export interface AppOptions {
 }
 
 export const CHAT_DEADLINE_MS = 90_000;
-export const CHAT_BODY_LIMIT = '320kb';
+export const CHAT_BODY_LIMIT = '520kb';
 
 class ClientCancelled extends Error {
   override readonly name = 'AbortError';
