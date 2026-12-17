@@ -1,4 +1,4 @@
-import { filterOptions, loadPickerOptions, parseFilters, pickerSnapshot, type PickerOption, type Scalar } from '@dbx-widgets/core';
+import { filterOptions, loadPickerOptions, parseFilters, pickerSelection, pickerSnapshot, type PickerOption, type Scalar } from '@dbx-widgets/core';
 import { COMMON_ATTRIBUTES, DbxElement } from './base.js';
 import { h } from './dom.js';
 
@@ -46,10 +46,9 @@ export class DbxPicker extends DbxElement {
     else this.removeAttribute('value');
   }
 
-  /** The selected option, once options are loaded. */
+  /** The selected option, once options are loaded (a value not among them is still reported: see pickerSelection). */
   get selected(): PickerOption | null {
-    const v = this.value;
-    return v ? (this.#options.find((o) => String(o.value) === v) ?? null) : null;
+    return pickerSelection(this.#options, this.value);
   }
 
   protected override reloadsOn(name: string): boolean {
@@ -107,10 +106,10 @@ export class DbxPicker extends DbxElement {
     const selected = this.selected;
     const matches = filterOptions(this.#options, this.#search?.value ?? '');
     // Keep the selected option listed even when the search hides it.
-    const shown = selected && !matches.includes(selected) ? [selected, ...matches] : matches;
+    const shown = selected && !matches.some((o) => String(o.value) === String(selected.value)) ? [selected, ...matches] : matches;
     select.replaceChildren(
       h('option', { value: '' }, this.attr('placeholder') ?? 'Choose…'),
-      ...shown.map((o) => h('option', { value: String(o.value), selected: selected === o }, o.label)),
+      ...shown.map((o) => h('option', { value: String(o.value), selected: String(selected?.value) === String(o.value) }, o.label)),
     );
     select.value = selected ? String(selected.value) : '';
     if (this.#count) this.#count.textContent = this.#search?.value ? `${matches.length.toLocaleString('en-US')} of ${this.#options.length.toLocaleString('en-US')}` : `${this.#options.length.toLocaleString('en-US')} options`;

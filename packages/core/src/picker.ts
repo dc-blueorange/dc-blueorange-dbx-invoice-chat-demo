@@ -79,6 +79,16 @@ export function filterOptions(options: PickerOption[], search: string): PickerOp
   });
 }
 
+/**
+ * The option for the selected `value` ("" = none), once options are loaded. A value not among them
+ * (beyond the option cap, or not in the source) is still the selection: the page is filtered by it,
+ * so it is listed as its own option rather than shown, and told to the chat, as "nothing selected".
+ */
+export function pickerSelection(options: PickerOption[], value: string): PickerOption | null {
+  if (!value || !options.length) return null;
+  return options.find((o) => String(o.value) === value) ?? { value, label: `${value} (not in the list)` };
+}
+
 /** What a picker tells the chat: which value is selected (the page's other widgets are filtered by it). */
 export function pickerSnapshot(opts: { title?: string; selected: PickerOption | null }): WidgetSnapshot {
   return {

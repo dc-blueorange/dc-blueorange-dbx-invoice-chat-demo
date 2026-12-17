@@ -138,6 +138,8 @@ export function createDatabricksChatModel(opts: DatabricksChatModelOptions): Cha
           else throw err;
         }
       } catch (err) {
+        // Too much page data for the model is the same outcome as running out of context window.
+        if (isPromptTooLong(err)) return { answer: CONTEXT_TOO_LARGE_REPLY, truncated: true };
         throw mapUpstream(err);
       }
 
@@ -154,6 +156,16 @@ export function createDatabricksChatModel(opts: DatabricksChatModelOptions): Cha
       return response;
     },
   };
+}
+
+/**
+ * A request rejected because the prompt doesn't fit the model's context window (HTTP 400, or 413 from
+ * a gateway), e.g. "prompt is too long: 210000 tokens > 200000 maximum". Other 400s stay errors.
+ */
+function isPromptTooLong(err: unknown): boolean {
+  if (!(err instanceof Anthropic.APIError) || (err.status !== 400 && err.status !== 413)) return false;
+  if (err.status === 413) return true;
+  return /prompt is too long|input is too long|too many (input )?tokens|context (length|window)|maximum context|exceeds? the (maximum|max) (number of )?tokens/i.test(err.message);
 }
 
 /** Map SDK errors to errors without upstream text. Aborts and timeouts pass through for the route to classify. */

@@ -347,3 +347,25 @@ describe('fifth review fixes', () => {
     expect(d.onScreen!.rows.map((r) => r[0])).toEqual(['INV-2', 'INV-3']);
   });
 });
+
+describe('sixth review fixes', () => {
+  it('a value not among the loaded options is still selected, listed, and told to the chat', async () => {
+    installFetch((spec) => {
+      const offset = spec.offset ?? 0;
+      const count = Math.max(0, Math.min(spec.limit ?? 5, 5 - offset));
+      return result([['customer_id', 'LONG'], ['customer_name', 'STRING']], Array.from({ length: count }, (_, k) => [offset + k + 1, `Customer ${offset + k + 1}`]));
+    });
+    const el = (await mount('dbx-picker', { heading: 'Customer', source: 'customers', 'value-column': 'customer_id', 'label-column': 'customer_name', value: '6001' })) as DbxPicker;
+    await flush();
+    expect(el.selected).toEqual({ value: '6001', label: '6001 (not in the list)' });
+    const select = shadow(el).querySelector('select')!;
+    expect(select.value).toBe('6001');
+    expect([...select.options].map((o) => o.textContent)).toEqual(['Choose…', '6001 (not in the list)', 'Customer 1', 'Customer 2', 'Customer 3', 'Customer 4', 'Customer 5']);
+    expect(el.snapshot()?.summary).toBe('Selected: 6001 (not in the list).');
+    // A listed value still uses its label.
+    el.value = '2';
+    await flush();
+    expect(el.snapshot()?.summary).toBe('Selected: Customer 2.');
+    expect([...select.options]).toHaveLength(6);
+  });
+});

@@ -1,8 +1,8 @@
-import type { ChatRequest, ChatResponse, DbxClient, HealthInfo, QueryResult, QuerySpec, Scalar } from '@dbx-widgets/core';
+import type { ChatData, ChatRequest, ChatResponse, DbxClient, HealthInfo, QueryResult, QuerySpec, Scalar } from '@dbx-widgets/core';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DbxChat, DbxInvoiceList, DbxPicker, DbxProvider, useDbxSnapshots } from '../src/index.js';
+import { DbxChat, DbxInvoiceList, DbxPicker, DbxProvider, useDbxChatData, useDbxSnapshots } from '../src/index.js';
 
 afterEach(() => cleanup());
 
@@ -164,5 +164,68 @@ describe('DbxPicker', () => {
     expect(changes).toEqual([[13, 'Customer 0012']]);
     await waitFor(() => expect(readSnapshots()).toEqual([{ widget: 'dbx-picker', title: 'Customer', summary: 'Selected: Customer 0012.', columns: [], rows: [] }]));
     expect((select as HTMLSelectElement).value).toBe('13');
+  });
+});
+
+describe('sixth review fixes', () => {
+  it('paging while the chat rows load describes the page now on screen, not the one paged away from', async () => {
+    const { client } = makeClient(100);
+    const plain = client.query;
+    let release!: () => void;
+    let gate: Promise<void> | null = null;
+    // Hold the chat fetch (the screen asks for a page plus one row).
+    client.query = vi.fn(async (spec: QuerySpec, o?: { signal?: AbortSignal }) => {
+      if (gate && !spec.aggregates && (spec.limit ?? 0) > 3) await gate;
+      return plain(spec, o);
+    });
+    let collect!: (pages: number) => Promise<ChatData[]>;
+    function Collector() {
+      collect = useDbxChatData();
+      return null;
+    }
+    render(
+      <DbxProvider client={client}>
+        <Collector />
+        <DbxInvoiceList heading="Invoices" pageSize={2} />
+      </DbxProvider>,
+    );
+    await screen.findByText('INV-0');
+    gate = new Promise((r) => (release = () => r()));
+    const pending = collect(20);
+    await act(async () => {
+      fireEvent.click(screen.getByText('Next ›'));
+    });
+    await screen.findByText('INV-2');
+    gate = null;
+    let items: ChatData[] = [];
+    await act(async () => {
+      release();
+      items = await pending;
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0]!.snapshot.rows).toHaveLength(40);
+    expect(items[0]!.snapshot.summary).toContain('On screen: page 2 (rows 3–4).');
+    expect(items[0]!.onScreen!.rows.map((r) => r[0])).toEqual(['INV-2', 'INV-3']);
+  });
+});
+
+describe('sixth review fixes: picker', () => {
+  it('a value not among the loaded options is still selected, listed, and told to the chat', async () => {
+    const { client } = makeClient(0, 5);
+    let readSnapshots: () => unknown[] = () => [];
+    function Probe() {
+      readSnapshots = useDbxSnapshots();
+      return null;
+    }
+    render(
+      <DbxProvider client={client}>
+        <Probe />
+        <DbxPicker heading="Customer" source="customers" valueColumn="customer_id" labelColumn="customer_name" value="6001" />
+      </DbxProvider>,
+    );
+    const select = (await screen.findByRole('combobox', { name: 'Customer' })) as HTMLSelectElement;
+    expect(select.value).toBe('6001');
+    expect([...select.options].map((o) => o.textContent)).toEqual(['Choose…', '6001 (not in the list)', 'Customer 0000', 'Customer 0001', 'Customer 0002', 'Customer 0003', 'Customer 0004']);
+    await waitFor(() => expect(readSnapshots()).toEqual([{ widget: 'dbx-picker', title: 'Customer', summary: 'Selected: 6001 (not in the list).', columns: [], rows: [] }]));
   });
 });

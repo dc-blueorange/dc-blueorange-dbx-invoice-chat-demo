@@ -1,4 +1,4 @@
-import { filterOptions, isAbortError, loadPickerOptions, pickerSnapshot, type Filter, type PickerOption, type Scalar } from '@dbx-widgets/core';
+import { filterOptions, isAbortError, loadPickerOptions, pickerSelection, pickerSnapshot, type Filter, type PickerOption, type Scalar } from '@dbx-widgets/core';
 import { useEffect, useMemo, useState } from 'react';
 import { useDbxClient, useDbxSnapshot } from './context.js';
 import { Frame, StateMessage, type CommonProps } from './frame.js';
@@ -43,10 +43,11 @@ export function DbxPicker({ source, valueColumn, labelColumn, filters, value, on
 
   const options = state.options;
   const selectedKey = value === null || value === undefined ? '' : String(value);
-  const selected = useMemo(() => (selectedKey && options ? (options.find((o) => String(o.value) === selectedKey) ?? null) : null), [options, selectedKey]);
+  // A value not among the options is still the selection (see pickerSelection).
+  const selected = useMemo(() => (options ? pickerSelection(options, selectedKey) : null), [options, selectedKey]);
   const matches = useMemo(() => (options ? filterOptions(options, search) : []), [options, search]);
   // Keep the selected option listed even when the search hides it.
-  const shown = selected && !matches.includes(selected) ? [selected, ...matches] : matches;
+  const shown = selected && !matches.some((o) => String(o.value) === selectedKey) ? [selected, ...matches] : matches;
 
   useDbxSnapshot(options && !state.loading ? pickerSnapshot({ title: common.heading, selected }) : null);
 
@@ -65,7 +66,7 @@ export function DbxPicker({ source, valueColumn, labelColumn, filters, value, on
             aria-label={label}
             value={selected ? String(selected.value) : ''}
             onChange={(e) => {
-              const next = options.find((o) => String(o.value) === e.target.value) ?? null;
+              const next = shown.find((o) => String(o.value) === e.target.value) ?? null;
               onChange?.(next?.value ?? null, next);
             }}
           >

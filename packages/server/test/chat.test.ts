@@ -174,6 +174,22 @@ describe('createDatabricksChatModel', () => {
     expect((err as Error).message).not.toContain('secret');
   });
 
+  it.each([
+    [400, 'prompt is too long: 210000 tokens > 200000 maximum'],
+    [400, "This model's maximum context length is 200000 tokens"],
+    [413, 'Request Entity Too Large'],
+  ])('answers HTTP %i "%s" with the too-much-data reply', async (status, text) => {
+    const fetchStub = async () => new Response(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: text } }), { status, headers: { 'content-type': 'application/json' } });
+    const model = createDatabricksChatModel({ client: dbxClient(), model: 'm', fetch: fetchStub as unknown as typeof fetch });
+    await expect(model.answer(request)).resolves.toEqual({ answer: 'The page has too much data to answer from; try a narrower view.', truncated: true });
+  });
+
+  it('other 400s stay upstream errors', async () => {
+    const fetchStub = async () => new Response(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'messages: roles must alternate' } }), { status: 400, headers: { 'content-type': 'application/json' } });
+    const model = createDatabricksChatModel({ client: dbxClient(), model: 'm', fetch: fetchStub as unknown as typeof fetch });
+    await expect(model.answer(request)).rejects.toMatchObject({ name: 'ChatUpstreamError', code: 'CHAT_UPSTREAM' });
+  });
+
   it('maps token failures to chat errors, never query wording', async () => {
     const client = { host: 'https://example.test', bearerToken: vi.fn(async () => Promise.reject(new DatabricksError('Query exceeded 30s', 'TIMEOUT'))) };
     const model = createDatabricksChatModel({ client, model: 'm' });
