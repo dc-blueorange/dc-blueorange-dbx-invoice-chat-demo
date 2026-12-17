@@ -4,15 +4,16 @@ import { isIdentifier } from './validate.js';
 import { DEFAULT_PAGE_SIZE, tableSpec, type TableConfig } from './viewmodel.js';
 
 /**
- * Data the chat sends beyond the visible page.
+ * Data the chat sends beyond the rows on screen.
  *
- * A paged table shows one page, but answers should not be limited to it: when a question is asked,
- * each paged table supplies its first `pages` pages (same filters and sort as on screen), fetched
- * through the normal query route in chunks and cached, so follow-up questions don't re-query.
- * The /chat route itself still never runs a query.
+ * A list loads rows as it scrolls, but answers should not be limited to what was scrolled through:
+ * when a question is asked, each list supplies at least its first `pages` batches of rows (same
+ * filters and sort as on screen), fetched through the normal query route in chunks and cached, so
+ * follow-up questions don't re-query. The list itself shows rows from the same cache, so the rows on
+ * screen are always the first rows provided. The /chat route itself still never runs a query.
  */
 
-/** Pages each paged table sends to the chat at first, and how many more each "fetch more" adds. */
+/** Batches each list sends to the chat at first, and how many more each "fetch more" adds. */
 export const CHAT_PAGES = 20;
 /** Rows per query when fetching chat data (kept under the server's default 1,000-row cap). */
 export const CHAT_FETCH_CHUNK = 500;
@@ -29,7 +30,7 @@ export interface ChatCoverage {
   complete: boolean;
   /** True when rows were dropped to fit the request budget (fetching more would not help). */
   trimmed?: boolean;
-  /** True when fetching the rows failed and only the page on screen was sent ("fetch more" retries). */
+  /** True when fetching the rows failed and only the rows on screen were sent ("fetch more" retries). */
   failed?: boolean;
   /** True when the server's row limit stopped the fetch (fetching more would not help). */
   capped?: boolean;
@@ -38,21 +39,16 @@ export interface ChatCoverage {
 /** What one widget contributes to a chat question. */
 export interface ChatData {
   snapshot: WidgetSnapshot;
-  /** Set by paged tables. */
+  /** Set by lists. */
   coverage?: ChatCoverage;
   /**
    * The summary for when only the first `rows` rows are kept (after trimming to the budget), and
    * whether the `onScreen` entry is sent alongside.
    */
   summaryFor?: (rows: number, onScreenListed: boolean) => string;
-  /** The rows on screen, exactly as displayed, for sending as their own entry when needed. */
+  /** The rows scrolled into view, exactly as displayed, for sending as their own entry when needed. */
   onScreen?: WidgetSnapshot;
-  /**
-   * True when the rows on screen differ from the matching slice of `snapshot.rows` (rows that tie on
-   * the sort can come back in another order), so `onScreen` is sent whenever there is room.
-   */
-  onScreenDiffers?: boolean;
-  /** Rows of `snapshot.rows` needed to cover the page on screen; if trimming keeps fewer, `onScreen` is sent. */
+  /** Rows of `snapshot.rows` needed to cover the rows in view; if trimming keeps fewer, `onScreen` is sent. */
   visibleEnd?: number;
 }
 
@@ -102,6 +98,10 @@ export class TableRowCache {
   #single = false;
   /** The server's row limit cut a single-query fetch short. */
   #capped = false;
+  /** Column types learned by the probe, kept across sorts (same source, columns and epoch). */
+  #typesKey: string | undefined;
+  #sortable: string[] = [];
+  #allSortable = true;
   /** Calls run one at a time, so overlapping requests (prefetch + question) never interleave appends. */
   #queue: Promise<unknown> = Promise.resolve();
 
@@ -118,9 +118,7 @@ export class TableRowCache {
 
   async #get(query: QueryFn, cfg: TableConfig, sort: OrderBy | null, count: number, signal?: AbortSignal): Promise<TableRows> {
     signal?.throwIfAborted();
-    const base = tableSpec(cfg, { sort, page: 0 });
-    delete base.limit;
-    delete base.offset;
+    const base = tableSpec(cfg, { sort });
     const key = `${this.#epoch}|${JSON.stringify(base)}`;
     if (key !== this.#key) {
       this.#key = key;
@@ -136,17 +134,22 @@ export class TableRowCache {
     const totalPromise = this.#totalKnown ? null : countRows(query, base, signal);
     totalPromise?.catch(() => undefined); // awaited below; don't report it unhandled if a row fetch throws first
     if (!this.#order && !this.#done && this.#rows.length <= count) {
-      // Learn the column types (one row) to build the tie-breakers: unsortable types (MAP, VARIANT, …)
-      // must stay out of ORDER BY whether or not the table lists its columns.
-      const columns = (await query({ ...base, limit: 1 }, { signal })).columns;
-      signal?.throwIfAborted();
-      // Only names the query validator accepts (a column like "Amount USD" would fail every chunk).
-      const names = columns.filter((c) => SORTABLE.test(c.type.trim()) && isIdentifier(c.name)).map((c) => c.name);
+      const typesKey = `${this.#epoch}|${JSON.stringify([base.source, base.select ?? null])}`;
+      if (typesKey !== this.#typesKey) {
+        // Learn the column types (one row) to build the tie-breakers: unsortable types (MAP, VARIANT, …)
+        // must stay out of ORDER BY whether or not the table lists its columns. Kept across sorts.
+        const columns = (await query({ ...base, limit: 1 }, { signal })).columns;
+        signal?.throwIfAborted();
+        // Only names the query validator accepts (a column like "Amount USD" would fail every chunk).
+        this.#sortable = columns.filter((c) => SORTABLE.test(c.type.trim()) && isIdentifier(c.name)).map((c) => c.name);
+        this.#allSortable = this.#sortable.length === columns.length;
+        this.#typesKey = typesKey;
+      }
       const sorted = base.orderBy ?? [];
-      const ties = names.filter((n) => !sorted.some((o) => o.column === n)).map((column) => ({ column, dir: 'asc' as const }));
+      const ties = this.#sortable.filter((n) => !sorted.some((o) => o.column === n)).map((column) => ({ column, dir: 'asc' as const }));
       this.#order = [...sorted, ...ties].slice(0, 100);
       // A column left out of the tie-breakers may be all that tells two rows apart.
-      this.#single = names.length < columns.length || sorted.length + ties.length > 100;
+      this.#single = !this.#allSortable || sorted.length + ties.length > 100;
     }
     if (this.#single && !this.#done && !this.#capped && this.#rows.length <= count) {
       // One query from the top, replacing what was fetched before.
@@ -197,7 +200,7 @@ async function countRows(query: QueryFn, base: QuerySpec, signal?: AbortSignal):
 
 const fmtInt = (n: number) => n.toLocaleString('en-US');
 
-/** A paged table's chat snapshot: the rows provided from the top, plus what is on screen. */
+/** A list's chat snapshot: the rows provided from the top, and what the list has on screen. */
 export function tableChatData(opts: {
   widget: string;
   title?: string;
@@ -207,27 +210,23 @@ export function tableChatData(opts: {
   hasMore: boolean;
   /** The server's row limit stopped the fetch (TableRows.capped). */
   capped?: boolean;
-  /** Visible page (0-based) and page size, to tell the model what the user is looking at. */
-  page: number;
-  pageSize?: number;
+  /** Rows the list has loaded on screen (rows 1..loaded, the same rows and order as `rows`). */
+  loaded: number;
   /**
-   * The rows on screen, formatted as displayed (same columns). Sent as their own entry if they differ
-   * from the provided slice, or if trimming drops them from it.
+   * The rows scrolled into view, formatted as displayed (same columns), and the 0-based index of the
+   * first. Sent as their own entry when trimming or the row cap leaves them out of `rows`.
    */
-  visibleRows?: Cell[][];
+  inView?: { first: number; rows: Cell[][] };
   sort?: OrderBy | null;
   filters?: Filter[];
   label?: (column: string) => string;
 }): ChatData {
   const label = opts.label ?? ((c: string) => c);
-  const pageSize = opts.pageSize ?? DEFAULT_PAGE_SIZE;
   const all = opts.rows.length;
   const title = opts.title || opts.widget;
-  const first = opts.page * pageSize;
-  const visible = opts.visibleRows;
-  // The screen shows exactly rows first..first+k of what was provided: say so by range, no extra entry.
-  const matches = !visible || JSON.stringify(opts.rows.slice(first, first + visible.length)) === JSON.stringify(visible);
-  const onScreenTitle = `${title} (on screen)`;
+  const view = opts.inView?.rows.length ? opts.inView : undefined;
+  const range = view ? `rows ${fmtInt(view.first + 1)}–${fmtInt(view.first + view.rows.length)}` : '';
+  const onScreenTitle = `${title} (in view)`;
   const summaryFor = (n: number, onScreenListed: boolean): string => {
     const more = opts.hasMore || n < all;
     const total = opts.hasMore ? opts.total : all;
@@ -240,14 +239,10 @@ export function tableChatData(opts: {
           ? `Rows 1–${fmtInt(n)} of ${fmtInt(total)} provided, in the sort order below; the other ${fmtInt(Math.max(0, total - n))} rows were not provided.`
           : `Rows 1–${fmtInt(n)} provided, in the sort order below; more rows exist that were not provided.`,
       );
-    if (all && onScreenListed) parts.push(`The rows on screen (page ${opts.page + 1}) are listed separately as "${onScreenTitle}".`);
-    else if (all) {
-      // The rows actually on screen: a last page can be short.
-      const shown = visible ? visible.length : Math.max(1, Math.min(pageSize, opts.hasMore ? pageSize : all - first));
-      const last = first + shown;
-      const partly = more && n && last > n ? ', not all of which were provided' : '';
-      const order = matches ? '' : '; rows that tie on the sort may be shown in another order';
-      parts.push(`On screen: page ${opts.page + 1} (rows ${fmtInt(first + 1)}–${fmtInt(last)}${order})${partly}.`);
+    if (opts.loaded > 0) {
+      const partly = more && n && opts.loaded > n ? ', not all of which were provided' : '';
+      const inView = view ? (onScreenListed ? `; the ${range} in view are listed separately as "${onScreenTitle}"` : `; ${range} are in view`) : '';
+      parts.push(`The list on screen has loaded rows 1–${fmtInt(opts.loaded)}${partly}${inView}.`);
     }
     if (opts.sort) parts.push(`Sorted by ${label(opts.sort.column)} ${opts.sort.dir === 'desc' ? 'descending' : 'ascending'}.`);
     if (opts.filters?.length) parts.push(`Filtered: ${opts.filters.map((f) => describeFilter(f, label)).join('; ')}.`);
@@ -255,26 +250,25 @@ export function tableChatData(opts: {
   };
   const capped = !!opts.capped && opts.hasMore;
   return {
-    snapshot: { widget: opts.widget, ...(opts.title ? { title: opts.title } : {}), summary: summaryFor(all, !matches), columns: opts.columns, rows: opts.rows },
+    snapshot: { widget: opts.widget, ...(opts.title ? { title: opts.title } : {}), summary: summaryFor(all, false), columns: opts.columns, rows: opts.rows },
     coverage: { title, included: all, total: opts.hasMore ? opts.total : all, complete: !opts.hasMore, ...(capped ? { capped } : {}) },
     summaryFor,
-    ...(visible && all
+    ...(view
       ? {
           onScreen: {
             widget: opts.widget,
             title: onScreenTitle,
-            summary: `The ${fmtInt(visible.length)} row${visible.length === 1 ? '' : 's'} on screen now (page ${opts.page + 1}), in the order displayed. Some or all of them can also appear in "${title}"${matches ? '' : ', at another position where rows tie on the sort'}.`,
+            summary: `The ${fmtInt(view.rows.length)} row${view.rows.length === 1 ? '' : 's'} in view in the list now (${range} in the sort order of "${title}"), in the order displayed.`,
             columns: opts.columns,
-            rows: visible,
+            rows: view.rows,
           },
-          onScreenDiffers: !matches,
-          visibleEnd: first + visible.length,
+          visibleEnd: view.first + view.rows.length,
         }
       : {}),
   };
 }
 
-/** A table whose rows couldn't be fetched: only its page on screen is sent, and the note says so. */
+/** A list whose rows couldn't be fetched: only the rows on screen are sent, and the note says so. */
 export function fallbackChatData(snapshot: WidgetSnapshot): ChatData {
   const note = 'Only the rows on screen were provided: loading more rows for the chat failed.';
   return {
@@ -283,35 +277,23 @@ export function fallbackChatData(snapshot: WidgetSnapshot): ChatData {
   };
 }
 
-/** Rows a paged table fetches for the chat: `pages` pages, and at least through the page on screen. */
-export function chatRowCount(pages: number, pageSize: number | undefined, page = 0): number {
-  const size = pageSize ?? DEFAULT_PAGE_SIZE;
-  return Math.min(CHAT_LIMITS.rowsPerWidget, Math.max(Math.max(1, pages) * size, (page + 1) * size));
-}
-
-/** True when the page on screen lies beyond what a paged table can send (the per-widget row cap). */
-export function visiblePageBeyondChatRows(page: number, pageSize: number | undefined): boolean {
-  return (page + 1) * (pageSize ?? DEFAULT_PAGE_SIZE) > CHAT_LIMITS.rowsPerWidget;
+/** Rows a list fetches for the chat: `pages` batches, and at least the rows loaded on screen. */
+export function chatRowCount(pages: number, pageSize: number | undefined, loaded = 0): number {
+  return Math.min(CHAT_LIMITS.rowsPerWidget, Math.max(Math.max(1, pages) * (pageSize ?? DEFAULT_PAGE_SIZE), loaded));
 }
 
 /**
  * The request context for a question, trimmed to budget, with coverage updated to what was kept.
- * `widgets` counts widgets (a table's separate on-screen entry is not another widget).
+ * `widgets` counts widgets (a list's separate in-view entry is not another widget).
  *
- * A table's on-screen entry is sent when its rows differ from the provided slice, or when trimming
- * cut the provided rows short of the page on screen; either way only while the widget cap leaves
- * room after every widget's own entry.
+ * A list's in-view entry is sent when trimming or the row cap left the provided rows short of the
+ * rows in view, and only while the widget cap leaves room after every widget's own entry.
  */
 export function chatContext(items: ChatData[], question: string, history: ChatTurn[]): { context: WidgetSnapshot[]; coverage: ChatCoverage[]; widgets: number } {
   const reserved = conversationBytes(question, history);
-  const listed = items.map((d) => !!d.onScreen && !!d.onScreenDiffers);
-  // On-screen entries never take a widget's place under the entry cap.
+  const listed = items.map(() => false);
+  // In-view entries never take a widget's place under the entry cap.
   let room = Math.max(0, CHAT_LIMITS.widgets - items.length);
-  listed.forEach((on, i) => {
-    if (!on) return;
-    if (room > 0) room--;
-    else listed[i] = false;
-  });
 
   let at: number[] = [];
   let context: WidgetSnapshot[] = [];
@@ -349,8 +331,8 @@ export function chatContext(items: ChatData[], question: string, history: ChatTu
     const trimmed = n < d.coverage.included;
     const screen = listed[i]! && idx + 1 < context.length;
     // Restate which rows were provided (so the model never cites more rows than it was given) and
-    // where the rows on screen are.
-    if (sent && d.summaryFor && (trimmed || screen !== !!d.onScreenDiffers)) {
+    // where the rows in view are.
+    if (sent && d.summaryFor && (trimmed || screen)) {
       const summary = d.summaryFor(n, screen) + (trimmed ? ' (Trimmed to fit the request size.)' : '');
       context[idx] = { ...context[idx]!, summary: summary.slice(0, CHAT_LIMITS.textChars) };
     }

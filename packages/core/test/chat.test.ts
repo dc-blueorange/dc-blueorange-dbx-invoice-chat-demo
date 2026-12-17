@@ -130,22 +130,22 @@ describe('snapshot builders', () => {
     expect(s.summary).toBe('bar chart, 1 point.');
   });
 
-  it('table describes paging, sort and filters with labels', () => {
+  it('table describes the rows loaded, sort and filters with labels', () => {
     const s = tableSnapshot({
       title: 'Invoices',
       columns: ['Status'],
       rows: [['Open'], ['Overdue']],
-      page: 1,
-      pageSize: 10,
       hasMore: true,
+      total: 40,
       sort: { column: 'status', dir: 'desc' },
       filters: [{ column: 'status', op: 'in', value: ['Open', 'Overdue'] }, { column: 'due', op: 'is_null' }],
       label: (c) => (c === 'status' ? 'Status' : c),
     });
     expect(s.summary).toBe(
-      'Rows 11–12 shown; more rows exist on other pages; earlier rows are on previous pages. Sorted by Status descending. Filtered: Status in (Open, Overdue); due is empty.',
+      'Rows 1–2 shown; 38 more of 40 load as the list scrolls. Sorted by Status descending. Filtered: Status in (Open, Overdue); due is empty.',
     );
-    expect(tableSnapshot({ columns: [], rows: [], page: 0, pageSize: 10, hasMore: false }).summary).toBe('No rows shown.');
+    expect(tableSnapshot({ columns: [], rows: [['x']], hasMore: true }).summary).toBe('Rows 1–1 shown; more rows load as the list scrolls.');
+    expect(tableSnapshot({ columns: [], rows: [], hasMore: false }).summary).toBe('No rows shown.');
   });
 
   it('invoice detail summarizes the header', () => {

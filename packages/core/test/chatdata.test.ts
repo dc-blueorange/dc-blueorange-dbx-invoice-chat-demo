@@ -5,7 +5,6 @@ import {
   CHAT_FETCH_CHUNK,
   loadPickerOptions,
   PICKER_MAX_OPTIONS,
-  visiblePageBeyondChatRows,
   CHAT_LIMITS,
   chatContext,
   chatRowCount,
@@ -115,19 +114,19 @@ describe('TableRowCache', () => {
 });
 
 describe('tableChatData', () => {
-  const base = { widget: 'dbx-invoice-list', title: 'All invoices', columns: ['Invoice'], page: 2, pageSize: 12, sort: { column: 'invoice_date', dir: 'desc' as const }, label: (c: string) => (c === 'invoice_date' ? 'Invoice date' : c) };
+  const base = { widget: 'dbx-invoice-list', title: 'All invoices', columns: ['Invoice'], loaded: 36, sort: { column: 'invoice_date', dir: 'desc' as const }, label: (c: string) => (c === 'invoice_date' ? 'Invoice date' : c) };
 
-  it('says how many rows were provided out of the total, and what is on screen', () => {
+  it('says how many rows were provided out of the total, and what the list has loaded', () => {
     const d = tableChatData({ ...base, rows: Array.from({ length: 240 }, (_, i) => [`INV-${i}`]), total: 70_510, hasMore: true });
     expect(d.snapshot.summary).toBe(
-      'Rows 1–240 of 70,510 provided, in the sort order below; the other 70,270 rows were not provided. On screen: page 3 (rows 25–36). Sorted by Invoice date descending.',
+      'Rows 1–240 of 70,510 provided, in the sort order below; the other 70,270 rows were not provided. The list on screen has loaded rows 1–36. Sorted by Invoice date descending.',
     );
     expect(d.coverage).toEqual({ title: 'All invoices', included: 240, total: 70_510, complete: false });
   });
 
   it('says all rows were provided when complete', () => {
-    const d = tableChatData({ ...base, page: 0, rows: [['a'], ['b']], total: 2, hasMore: false, filters: [{ column: 'customer_id', op: '=', value: 7 }] });
-    expect(d.snapshot.summary).toBe('All 2 rows provided. On screen: page 1 (rows 1–2). Sorted by Invoice date descending. Filtered: customer_id = 7.');
+    const d = tableChatData({ ...base, loaded: 2, rows: [['a'], ['b']], total: 2, hasMore: false, filters: [{ column: 'customer_id', op: '=', value: 7 }] });
+    expect(d.snapshot.summary).toBe('All 2 rows provided. The list on screen has loaded rows 1–2. Sorted by Invoice date descending. Filtered: customer_id = 7.');
     expect(d.coverage).toMatchObject({ complete: true, total: 2 });
   });
 
@@ -135,12 +134,20 @@ describe('tableChatData', () => {
     const d = tableChatData({ ...base, rows: [['a']], total: null, hasMore: true });
     expect(d.snapshot.summary).toMatch(/^Rows 1–1 provided, in the sort order below; more rows exist that were not provided\./);
   });
+
+  it('names the rows in view, and says when the list has loaded more than was provided', () => {
+    const rows = Array.from({ length: 10 }, (_, i) => [`INV-${i}`]);
+    const d = tableChatData({ ...base, rows, total: 100, hasMore: true, loaded: 30, inView: { first: 20, rows: [['INV-20'], ['INV-21']] } });
+    expect(d.snapshot.summary).toContain('The list on screen has loaded rows 1–30, not all of which were provided; rows 21–22 are in view.');
+    expect(d.onScreen).toMatchObject({ title: 'All invoices (in view)', rows: [['INV-20'], ['INV-21']] });
+    expect(d.visibleEnd).toBe(22);
+  });
 });
 
 describe('chatContext and coverageNote', () => {
   it('reports coverage after trimming and offers more only when it would help', () => {
     const rows = Array.from({ length: 240 }, (_, i) => [`row ${i}`]);
-    const table = tableChatData({ widget: 'dbx-table', title: 'Payments', columns: ['a'], rows, total: 68_022, hasMore: true, page: 0, pageSize: 12 });
+    const table = tableChatData({ widget: 'dbx-table', title: 'Payments', columns: ['a'], rows, total: 68_022, hasMore: true, loaded: 12 });
     const kpi = { snapshot: { widget: 'dbx-kpi', title: 'Open AR', columns: ['Open AR'], rows: [['$1']] } };
     const { context, coverage } = chatContext([kpi, table], 'q', []);
     expect(context).toHaveLength(2);
@@ -150,7 +157,7 @@ describe('chatContext and coverageNote', () => {
 
   it('marks a table trimmed to the budget, and then offers no more', () => {
     const rows = Array.from({ length: 2_000 }, (_, i) => [`${'x'.repeat(190)} ${i}`, 'y'.repeat(150)]);
-    const table = tableChatData({ widget: 'dbx-table', title: 'Big', columns: ['a', 'b'], rows, total: 9_999, hasMore: true, page: 0 });
+    const table = tableChatData({ widget: 'dbx-table', title: 'Big', columns: ['a', 'b'], rows, total: 9_999, hasMore: true, loaded: 50 });
     const { coverage } = chatContext([table], 'q', []);
     expect(coverage[0]!.trimmed).toBe(true);
     expect(coverage[0]!.included).toBeLessThan(2_000);
@@ -163,9 +170,9 @@ describe('chatContext and coverageNote', () => {
     expect(coverageNote(1, [{ title: 'T', included: 5, total: 5, complete: true }])).toEqual({ text: 'Answers use data from 1 widget on this page.', canFetchMore: false });
   });
 
-  it('chatRowCount multiplies pages by page size, capped at the per-widget limit', () => {
+  it('chatRowCount multiplies batches by batch size, capped at the per-widget limit', () => {
     expect(chatRowCount(20, 12)).toBe(240);
-    expect(chatRowCount(20, undefined)).toBe(500);
+    expect(chatRowCount(20, undefined)).toBe(1_000);
     expect(chatRowCount(400, 25)).toBe(CHAT_LIMITS.rowsPerWidget);
   });
 });
@@ -215,6 +222,35 @@ describe('review fixes', () => {
     expect(rows[1]!.orderBy).toEqual([{ column: 'day', dir: 'desc' }, { column: 'id', dir: 'asc' }]);
   });
 
+  it('remembers the column types across sorts, so a re-sort does not probe again', async () => {
+    const calls: QuerySpec[] = [];
+    const query: QueryFn = async (spec) => {
+      calls.push(spec);
+      if (spec.aggregates) return { columns: [{ name: 'n', type: 'LONG' }], rows: [[3]], truncated: false };
+      return { columns: [{ name: 'id', type: 'LONG' }, { name: 'day', type: 'DATE' }], rows: [[1, 'd'], [2, 'e'], [3, 'f']].slice(0, spec.limit), truncated: false };
+    };
+    const cache = new TableRowCache();
+    await cache.get(query, { source: 't' }, null, 2);
+    await cache.get(query, { source: 't' }, { column: 'day', dir: 'desc' }, 2);
+    const probes = calls.filter((c) => !c.aggregates && c.limit === 1);
+    expect(probes).toHaveLength(1);
+    expect(calls.filter((c) => !c.aggregates).at(-1)!.orderBy).toEqual([{ column: 'day', dir: 'desc' }, { column: 'id', dir: 'asc' }]);
+    // A reload (reset) probes again: the columns may have changed.
+    cache.reset();
+    await cache.get(query, { source: 't' }, null, 2);
+    expect(calls.filter((c) => !c.aggregates && c.limit === 1)).toHaveLength(2);
+  });
+
+  it('grows a list batch by batch with the same rows in the same order (rows that tie on the sort included)', async () => {
+    const { query } = source(1_000);
+    const cache = new TableRowCache();
+    const tied = { ...cfg, columns: ['payment_date', 'payment_id'], orderBy: [{ column: 'payment_date', dir: 'desc' as const }] };
+    const first = await cache.get(query, tied, null, 50);
+    const second = await cache.get(query, tied, null, 100);
+    expect(second.rows.slice(0, 50)).toEqual(first.rows);
+    expect(new Set(second.rows.map((r) => JSON.stringify(r))).size).toBe(100);
+  });
+
   it('reset() makes the next call fetch again (the table reloaded)', async () => {
     const { query, rowCalls } = source(1_000);
     const cache = new TableRowCache();
@@ -227,7 +263,7 @@ describe('review fixes', () => {
 
   it('after trimming, the summary states the rows actually kept', () => {
     const rows = Array.from({ length: 2_000 }, (_, i) => [`${'x'.repeat(190)} ${i}`, 'y'.repeat(150)]);
-    const table = tableChatData({ widget: 'dbx-table', title: 'Big', columns: ['a', 'b'], rows, total: 9_999, hasMore: true, page: 0 });
+    const table = tableChatData({ widget: 'dbx-table', title: 'Big', columns: ['a', 'b'], rows, total: 9_999, hasMore: true, loaded: 50 });
     const { context, coverage } = chatContext([table], 'q', []);
     const kept = context[0]!.rows.length;
     expect(kept).toBe(coverage[0]!.included);
@@ -236,13 +272,12 @@ describe('review fixes', () => {
     expect(context[0]!.summary).not.toMatch(/1–2,000/);
   });
 
-  it('fetches at least through the page on screen, and knows when that page is past the cap', () => {
-    expect(chatRowCount(20, 12, 30)).toBe(372);
+  it('fetches at least the rows the list has loaded, up to the cap', () => {
+    expect(chatRowCount(20, 12, 372)).toBe(372);
     expect(chatRowCount(20, 12, 3)).toBe(240);
-    expect(visiblePageBeyondChatRows(165, 12)).toBe(false);
-    expect(visiblePageBeyondChatRows(166, 12)).toBe(true);
-    const d = tableChatData({ widget: 'dbx-table', columns: ['a'], rows: [['a'], ['b']], total: 2, hasMore: false, page: 0, pageSize: 12 });
-    expect(d.snapshot.summary).toBe('All 2 rows provided. On screen: page 1 (rows 1–2).');
+    expect(chatRowCount(20, 12, 4_000)).toBe(CHAT_LIMITS.rowsPerWidget);
+    const d = tableChatData({ widget: 'dbx-table', columns: ['a'], rows: [['a'], ['b']], total: 2, hasMore: false, loaded: 2 });
+    expect(d.snapshot.summary).toBe('All 2 rows provided. The list on screen has loaded rows 1–2.');
   });
 
   it('chartLimitNote says when a chart may not show every category', () => {
@@ -313,25 +348,15 @@ describe('second review fixes', () => {
 });
 
 describe('third review fixes', () => {
-  const base = { widget: 'dbx-invoice-list', title: 'Invoices', columns: ['Invoice'], total: 100, hasMore: true, page: 0, pageSize: 2 };
+  const base = { widget: 'dbx-invoice-list', title: 'Invoices', columns: ['Invoice'], total: 100, hasMore: true, loaded: 2 };
   const rows = Array.from({ length: 40 }, (_, i) => [`INV-${i}`]);
 
-  it('refers to the on-screen rows by range when they match the provided slice', () => {
-    const d = tableChatData({ ...base, rows, visibleRows: [['INV-0'], ['INV-1']] });
-    expect(d.onScreenDiffers).toBe(false);
-    expect(d.snapshot.summary).toMatch(/On screen: page 1 \(rows 1–2\)\./);
-    // Not sent: the provided rows already hold the page on screen.
-    expect(chatContext([d], 'q', []).context.map((c) => c.title)).toEqual(['Invoices']);
-  });
-
-  it('sends the on-screen rows separately when tied rows came back in another order', () => {
-    const d = tableChatData({ ...base, rows, visibleRows: [['INV-1'], ['INV-0']] });
-    expect(d.snapshot.summary).toMatch(/The rows on screen \(page 1\) are listed separately as "Invoices \(on screen\)"\./);
-    expect(d.onScreen).toMatchObject({ widget: 'dbx-invoice-list', title: 'Invoices (on screen)', columns: ['Invoice'], rows: [['INV-1'], ['INV-0']] });
+  it('does not send the rows in view separately when the provided rows hold them', () => {
+    const d = tableChatData({ ...base, rows, inView: { first: 0, rows: [['INV-0'], ['INV-1']] } });
+    expect(d.snapshot.summary).toMatch(/The list on screen has loaded rows 1–2; rows 1–2 are in view\./);
     const { context, widgets, coverage } = chatContext([d], 'q', []);
-    expect(context.map((c) => c.title)).toEqual(['Invoices', 'Invoices (on screen)']);
+    expect(context.map((c) => c.title)).toEqual(['Invoices']);
     expect(widgets).toBe(1);
-    expect(coverage).toEqual([{ title: 'Invoices', included: 40, total: 100, complete: false }]);
     expect(coverageNote(widgets, coverage).text).toBe('Answers use data from 1 widget on this page. Invoices: 40 of 100 rows.');
   });
 
@@ -354,59 +379,55 @@ describe('third review fixes', () => {
   });
 });
 
-describe('fourth review fixes', () => {
-  it('a short last page is described by the rows actually on screen', () => {
-    const rows = Array.from({ length: 23 }, (_, i) => [`P-${i}`]);
-    const withVisible = tableChatData({ widget: 'dbx-table', title: 'Payments', columns: ['a'], rows, total: 23, hasMore: false, page: 2, pageSize: 10, visibleRows: rows.slice(20) });
-    expect(withVisible.snapshot.summary).toBe('All 23 rows provided. On screen: page 3 (rows 21–23).');
-    const without = tableChatData({ widget: 'dbx-table', title: 'Payments', columns: ['a'], rows, total: 23, hasMore: false, page: 2, pageSize: 10 });
-    expect(without.snapshot.summary).toBe('All 23 rows provided. On screen: page 3 (rows 21–23).');
-  });
-});
-
 describe('fifth review fixes', () => {
   const big = (n: number) => Array.from({ length: n }, (_, i) => [`INV-${i}`, 'x'.repeat(190), 'y'.repeat(190)]);
-  const table = (rows: Cell[][], page: number, extra: Partial<Parameters<typeof tableChatData>[0]> = {}) =>
-    tableChatData({ widget: 'dbx-invoice-list', title: 'Invoices', columns: ['Invoice', 'A', 'B'], rows, total: 70_510, hasMore: true, page, pageSize: 12, visibleRows: rows.slice(page * 12, page * 12 + 12), ...extra });
+  const table = (rows: Cell[][], first: number, extra: Partial<Parameters<typeof tableChatData>[0]> = {}) =>
+    tableChatData({ widget: 'dbx-invoice-list', title: 'Invoices', columns: ['Invoice', 'A', 'B'], rows, total: 70_510, hasMore: true, loaded: first + 12, inView: { first, rows: rows.slice(first, first + 12) }, ...extra });
 
-  it('sends the on-screen rows when trimming cuts the provided rows short of the page on screen', () => {
+  it('sends the rows in view when trimming cuts the provided rows short of them', () => {
     const rows = big(2_000);
-    const d = table(rows, 150); // rows 1,801–1,812, which match the slice
-    expect(d.onScreenDiffers).toBe(false);
+    const d = table(rows, 1_800); // rows 1,801–1,812
     const { context, coverage } = chatContext([d], 'q', []);
     const kept = context[0]!.rows.length;
     expect(kept).toBeLessThan(1_800);
-    expect(context.map((c) => c.title)).toEqual(['Invoices', 'Invoices (on screen)']);
+    expect(context.map((c) => c.title)).toEqual(['Invoices', 'Invoices (in view)']);
     expect(context[1]!.rows).toEqual(rows.slice(1_800, 1_812));
-    expect(context[0]!.summary).toContain('The rows on screen (page 151) are listed separately as "Invoices (on screen)".');
+    expect(context[0]!.summary).toContain('the rows 1,801–1,812 in view are listed separately as "Invoices (in view)".');
     expect(context[0]!.summary).toContain('(Trimmed to fit the request size.)');
     expect(coverage[0]).toMatchObject({ included: kept, trimmed: true });
   });
 
-  it('keeps describing the page by range when trimming leaves it in the provided rows', () => {
+  it('sends the rows in view when the list has scrolled past the row cap', () => {
+    const provided = Array.from({ length: CHAT_LIMITS.rowsPerWidget }, (_, i) => [`INV-${i}`]);
+    const d = tableChatData({ widget: 'dbx-table', title: 'Invoices', columns: ['Invoice'], rows: provided, total: 70_510, hasMore: true, loaded: 4_000, inView: { first: 3_500, rows: [['INV-3500'], ['INV-3501']] } });
+    const { context } = chatContext([d], 'q', []);
+    expect(context.map((c) => c.title)).toEqual(['Invoices', 'Invoices (in view)']);
+    expect(context[0]!.summary).toContain('The list on screen has loaded rows 1–4,000, not all of which were provided; the rows 3,501–3,502 in view are listed separately');
+  });
+
+  it('keeps describing the rows in view by range when trimming leaves them in the provided rows', () => {
     const d = table(big(2_000), 0);
     const { context } = chatContext([d], 'q', []);
     expect(context.map((c) => c.title)).toEqual(['Invoices']);
-    expect(context[0]!.summary).toMatch(/On screen: page 1 \(rows 1–12\)\./);
+    expect(context[0]!.summary).toMatch(/The list on screen has loaded rows 1–12; rows 1–12 are in view\./);
   });
 
-  it('on-screen entries never push widgets out of the widget cap', () => {
-    const rows = Array.from({ length: 24 }, (_, i) => [`INV-${i}`]);
-    const differing = (i: number) =>
-      tableChatData({ widget: 'dbx-table', title: `T${i}`, columns: ['Invoice'], rows, total: 24, hasMore: false, page: 0, pageSize: 2, visibleRows: [['INV-1'], ['INV-0']] });
-    const all = Array.from({ length: CHAT_LIMITS.widgets }, (_, i) => differing(i));
+  it('in-view entries never push widgets out of the widget cap', () => {
+    const rows = Array.from({ length: 3_000 }, (_, i) => [`INV-${i}`]);
+    const beyond = (i: number) =>
+      tableChatData({ widget: 'dbx-table', title: `T${i}`, columns: ['Invoice'], rows: rows.slice(0, 10), total: 3_000, hasMore: true, loaded: 30, inView: { first: 20, rows: rows.slice(20, 22) } });
+    const all = Array.from({ length: CHAT_LIMITS.widgets }, (_, i) => beyond(i));
     const full = chatContext(all, 'q', []);
     expect(full.context.map((c) => c.title)).toEqual(all.map((_, i) => `T${i}`));
     expect(full.widgets).toBe(CHAT_LIMITS.widgets);
-    // Without its entry, the summary says where the page is and that tied rows may be ordered differently.
-    expect(full.context[0]!.summary).toContain('On screen: page 1 (rows 1–2; rows that tie on the sort may be shown in another order).');
+    expect(full.context[0]!.summary).toContain('rows 21–22 are in view.');
     expect(full.context[0]!.summary).not.toContain('listed separately');
 
     const room = chatContext(all.slice(0, CHAT_LIMITS.widgets - 1), 'q', []);
     expect(room.context).toHaveLength(CHAT_LIMITS.widgets);
-    expect(room.context[1]!.title).toBe('T0 (on screen)');
+    expect(room.context[1]!.title).toBe('T0 (in view)');
     expect(room.context[0]!.summary).toContain('listed separately');
-    expect(room.context[2]!.summary).toContain('rows that tie on the sort may be shown in another order');
+    expect(room.context[2]!.summary).toContain('rows 21–22 are in view.');
   });
 
   /** Rows [id, map] where the map column can't be sorted, so the order can't be made total. */
@@ -446,7 +467,7 @@ describe('fifth review fixes', () => {
     expect(got.rows).toHaveLength(1_000);
     await cache.get(query, { source: 't' }, null, 1_500);
     expect(fetches()).toHaveLength(1); // capped: not fetched again
-    const d = tableChatData({ widget: 'dbx-table', title: 'T', columns: ['id'], rows: got.rows as Cell[][], total: got.total, hasMore: got.hasMore, capped: got.capped, page: 0, pageSize: 12 });
+    const d = tableChatData({ widget: 'dbx-table', title: 'T', columns: ['id'], rows: got.rows as Cell[][], total: got.total, hasMore: got.hasMore, capped: got.capped, loaded: 50 });
     const { coverage, widgets } = chatContext([d], 'q', []);
     expect(coverageNote(widgets, coverage)).toEqual({ text: 'Answers use data from 1 widget on this page. T: 1,000 of 5,000 rows (server row limit).', canFetchMore: false });
     // Under the limit, it isn't capped.
