@@ -140,6 +140,8 @@
         if (dialog.returnValue === 'buy') {
           wishes += PACK;
           save();
+          // A little celebration; the meter works the same if it can't load.
+          import('/confetti.js').then((m) => m.confettiSplash(meter.querySelector('.stars')), () => {});
         }
         chat.shadowRoot?.querySelector('textarea')?.focus();
       });

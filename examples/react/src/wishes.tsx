@@ -1,5 +1,6 @@
 import type { ChatResponse } from '@dbx-widgets/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { confettiSplash } from '../../html/confetti.js';
 
 /** Wishes a purchase adds, and how many a new visitor starts with. */
 const PACK = 3;
@@ -55,10 +56,17 @@ export function useWishes() {
 }
 
 export function WishMeter({ wishes }: { wishes: number }) {
+  const stars = useRef<HTMLSpanElement>(null);
+  const before = useRef(wishes);
+  useEffect(() => {
+    // Only buying adds wishes: celebrate it (not the first render, nor a spent wish).
+    if (wishes > before.current) confettiSplash(stars.current);
+    before.current = wishes;
+  }, [wishes]);
   return (
     <div className={`wishes${wishes === 0 ? ' none' : ''}`} role="status" aria-live="polite">
       <span>{wishes === 0 ? 'No wishes left' : `${wishes} wish${wishes === 1 ? '' : 'es'} left`}</span>
-      <span className="stars" aria-hidden="true">
+      <span ref={stars} className="stars" aria-hidden="true">
         {'★'.repeat(Math.min(wishes, 12))}
       </span>
     </div>
