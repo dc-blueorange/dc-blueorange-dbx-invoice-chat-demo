@@ -98,58 +98,139 @@ describe('DbxProvider / useDbxQuery', () => {
 });
 
 describe('DbxTable', () => {
-  const page = (spec: QuerySpec) => {
-    const off = spec.offset ?? 0;
-    const count = Math.min(spec.limit ?? 0, Math.max(0, 5 - off));
-    return result([['invoice_id', 'STRING'], ['total_amount', 'DECIMAL']], Array.from({ length: count }, (_, i) => [`INV-${off + i}`, (off + i) * 10]));
-  };
+  const COLS: [string, string][] = [['invoice_id', 'STRING'], ['total_amount', 'DECIMAL']];
+  /** A source of `total` rows answering the column probe, COUNT and batch queries. */
+  const source =
+    (total = 5) =>
+    (spec: QuerySpec): Reply => {
+      if (spec.aggregates) return result([['n', 'LONG']], [[total]]);
+      const off = spec.offset ?? 0;
+      const count = Math.min(spec.limit ?? total, Math.max(0, total - off));
+      return result(COLS, Array.from({ length: count }, (_, i) => [`INV-${off + i}`, (off + i) * 10]));
+    };
+  const rowSpecs = (specs: QuerySpec[]) => specs.filter((x) => !x.aggregates && x.offset !== undefined);
+  const bodyRows = (c: HTMLElement) => c.querySelectorAll('tbody tr');
 
   it('shows loading, then formatted data', async () => {
-    let resolve!: (r: QueryResult) => void;
-    installFetch(() => new Promise((r) => (resolve = r)));
-    render(<DbxTable source="invoices" heading="Invoices" formats={{ total_amount: 'currency' }} />);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    installFetch(async (spec) => {
+      await gate;
+      return spec.aggregates ? result([['n', 'LONG']], [[1]]) : result(COLS, [['INV-1', 1234.5]]);
+    });
+    const { container } = render(<DbxTable source="invoices" heading="Invoices" formats={{ total_amount: 'currency' }} />);
     expect(screen.getByText('Loading…')).toBeTruthy();
-    await act(async () => resolve(result([['invoice_id', 'STRING'], ['total_amount', 'DECIMAL']], [['INV-1', 1234.5]])));
+    await act(async () => release());
+    await screen.findByText('$1,234.50');
     expect(screen.getByRole('heading', { name: 'Invoices' })).toBeTruthy();
-    expect(screen.getByText('$1,234.50')).toBeTruthy();
+    // Everything fit in the first batch: no footer, nothing to load.
+    expect((container.querySelector('.dbx-footer') as HTMLElement).hidden).toBe(true);
+    expect(screen.queryByText('Load more')).toBeNull();
   });
 
-  it('builds the spec from props, sorts and paginates', async () => {
-    const f = installFetch(page);
-    render(<DbxTable source="invoices" columns={['invoice_id', 'total_amount']} orderBy="total_amount desc" pageSize={2} />);
+  it('builds the batch query from props (with tie-breakers), loads more, and sorts from the top', async () => {
+    const f = installFetch(source(5));
+    const { container } = render(<DbxTable source="invoices" columns={['invoice_id', 'total_amount']} orderBy="total_amount desc" pageSize={2} />);
     await screen.findByText('INV-0');
-    expect(f.specs[0]).toEqual({ source: 'invoices', select: ['invoice_id', 'total_amount'], orderBy: [{ column: 'total_amount', dir: 'desc' }], limit: 3, offset: 0 });
+    expect(rowSpecs(f.specs)[0]).toEqual({ source: 'invoices', select: ['invoice_id', 'total_amount'], orderBy: [{ column: 'total_amount', dir: 'desc' }, { column: 'invoice_id', dir: 'asc' }], limit: 3, offset: 0 });
+    expect(screen.getByRole('status').textContent).toBe('Showing 2 of 5 rows');
+
+    fireEvent.click(screen.getByText('Load more'));
+    await screen.findByText('INV-3');
+    expect(bodyRows(container)).toHaveLength(4);
+    fireEvent.click(screen.getByText('Load more'));
+    await screen.findByText('INV-4');
+    expect(screen.queryByText('Load more')).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Showing 5 rows');
 
     fireEvent.click(screen.getByRole('button', { name: /Invoice id/ }));
-    await waitFor(() => expect(f.specs.at(-1)).toMatchObject({ orderBy: [{ column: 'invoice_id', dir: 'asc' }] }));
+    await waitFor(() => expect(rowSpecs(f.specs).at(-1)).toMatchObject({ orderBy: [{ column: 'invoice_id', dir: 'asc' }, { column: 'total_amount', dir: 'asc' }], offset: 0 }));
+    await waitFor(() => expect(bodyRows(container)).toHaveLength(2));
     fireEvent.click(screen.getByRole('button', { name: /Invoice id/ }));
-    await waitFor(() => expect(f.specs.at(-1)).toMatchObject({ orderBy: [{ column: 'invoice_id', dir: 'desc' }] }));
-
-    fireEvent.click(screen.getByText('Next ›'));
-    await waitFor(() => expect(f.specs.at(-1)).toMatchObject({ offset: 2 }));
-    await screen.findByText('Page 2');
+    await waitFor(() => expect(rowSpecs(f.specs).at(-1)!.orderBy![0]).toEqual({ column: 'invoice_id', dir: 'desc' }));
+    // The column types were learned once: sorting doesn't probe again.
+    expect(f.specs.filter((x) => !x.aggregates && x.offset === undefined)).toHaveLength(1);
   });
 
-  it('resets paging when props change', async () => {
-    const f = installFetch(page);
-    const { rerender } = render(<DbxTable source="invoices" pageSize={2} />);
+  it('loads the next batch when the end of the list scrolls near', async () => {
+    const observers: { cb: IntersectionObserverCallback; options?: IntersectionObserverInit; target?: Element; live: boolean }[] = [];
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        rec: (typeof observers)[number];
+        constructor(cb: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+          this.rec = { cb, options, live: true };
+          observers.push(this.rec);
+        }
+        observe(t: Element) {
+          this.rec.target = t;
+        }
+        disconnect() {
+          this.rec.live = false;
+        }
+        unobserve() {}
+        takeRecords() {
+          return [];
+        }
+      },
+    );
+    const trigger = () =>
+      act(async () => {
+        for (const o of observers.filter((x) => x.live && x.target)) o.cb([{ isIntersecting: true, target: o.target! } as unknown as IntersectionObserverEntry], {} as IntersectionObserver);
+      });
+    const f = installFetch(source(5));
+    const { container } = render(<DbxTable source="invoices" pageSize={2} />);
     await screen.findByText('INV-0');
-    fireEvent.click(screen.getByText('Next ›'));
-    await screen.findByText('Page 2');
+    const live = observers.filter((o) => o.live);
+    expect(live).toHaveLength(1);
+    expect(live[0]!.options).toMatchObject({ rootMargin: '0px 0px 200px 0px' });
+    expect(live[0]!.target!.className).toBe('dbx-sentinel');
+    await trigger();
+    await screen.findByText('INV-3');
+    expect(rowSpecs(f.specs).at(-1)).toMatchObject({ offset: 3, limit: 2 });
+    await trigger();
+    await screen.findByText('INV-4');
+    expect(bodyRows(container)).toHaveLength(5);
+    expect(observers.filter((o) => o.live)).toHaveLength(0);
+  });
+
+  it('a failed batch keeps the rows shown and offers a retry', async () => {
+    let fail = false;
+    installFetch((spec) => (fail && spec.offset ? { status: 502, body: { error: 'Warehouse busy' } } : source(5)(spec)));
+    const { container } = render(<DbxTable source="invoices" pageSize={2} />);
+    await screen.findByText('INV-0');
+    fail = true;
+    fireEvent.click(screen.getByText('Load more'));
+    await screen.findByText("Couldn't load more rows: Warehouse busy");
+    expect(bodyRows(container)).toHaveLength(2);
+    fail = false;
+    fireEvent.click(screen.getByText('Retry'));
+    await screen.findByText('INV-3');
+    expect(screen.getByText('Load more')).toBeTruthy();
+  });
+
+  it('starts again from the top when props change', async () => {
+    const f = installFetch(source(5));
+    const { rerender, container } = render(<DbxTable source="invoices" pageSize={2} />);
+    await screen.findByText('INV-0');
+    fireEvent.click(screen.getByText('Load more'));
+    await screen.findByText('INV-3');
     rerender(<DbxTable source="payments" pageSize={2} />);
-    await waitFor(() => expect(f.specs.at(-1)).toMatchObject({ source: 'payments', offset: 0 }));
-    expect(f.specs.some((s) => s.source === 'payments' && s.offset === 2)).toBe(false);
+    await waitFor(() => expect(rowSpecs(f.specs).at(-1)).toMatchObject({ source: 'payments', offset: 0 }));
+    await waitFor(() => expect(bodyRows(container)).toHaveLength(2));
   });
 
-  it('shows empty, truncated, error and config-error states', async () => {
+  it('shows empty, server-row-limit, error and config-error states', async () => {
     installFetch(() => result([['a', 'INT']], []));
     render(<DbxTable source="s" />);
     await screen.findByText('No data');
     cleanup();
 
-    installFetch(() => result([['a', 'INT']], [[1]], true));
+    // A column that can't be sorted: one query from the top, which the server's row limit cuts short.
+    installFetch((spec) => (spec.aggregates ? result([['n', 'LONG']], [[9_000]]) : result([['a', 'INT'], ['m', 'MAP<STRING,STRING>']], [[1, null]], spec.limit !== 1)));
     render(<DbxTable source="s" />);
-    await screen.findByText(/truncated/);
+    await screen.findByText(/Showing 1 of 9,000 rows\. The server row limit stopped the list/);
+    expect(screen.queryByText('Load more')).toBeNull();
     cleanup();
 
     installFetch(() => ({ status: 404, body: { error: "Unknown source 'x'", code: 'UNKNOWN_SOURCE' } }));
@@ -157,7 +238,7 @@ describe('DbxTable', () => {
     expect((await screen.findByRole('alert')).textContent).toBe("Unknown source 'x'");
     cleanup();
 
-    const f = installFetch(page);
+    const f = installFetch(source());
     render(<DbxTable source="s" orderBy="a sideways" />);
     expect((await screen.findByRole('alert')).textContent).toContain('invalid direction');
     expect(f.specs).toHaveLength(0);
@@ -291,7 +372,7 @@ describe('DbxInvoiceList + DbxInvoiceDetail', () => {
     await screen.findByText('Select an invoice to see its details');
     const badge = await screen.findByText('PAST DUE');
     expect(badge.className).toContain('past-due');
-    expect(f.specs[0]).toMatchObject({ source: 'invoices', filters: [{ column: 'status', op: '=', value: 'PAST_DUE' }], limit: 26 });
+    expect(f.specs.find((x) => !x.aggregates && x.offset === 0)).toMatchObject({ source: 'invoices', filters: [{ column: 'status', op: '=', value: 'PAST_DUE' }], limit: 51 });
     expect(container.querySelectorAll('thead th')).toHaveLength(7);
 
     fireEvent.click(screen.getByText('2026-0001'));
@@ -328,7 +409,8 @@ describe('DbxInvoiceList + DbxInvoiceDetail', () => {
     const f = installFetch(() => result([['open_amount', 'DECIMAL']], []));
     render(<DbxInvoiceList source="fact_invoices" columns={{ balance: 'open_amount' }} />);
     await screen.findByText('No invoices found');
-    expect(f.specs[0]).toMatchObject({ source: 'fact_invoices' });
-    expect(f.specs[0]!.select).toContain('open_amount');
+    const rows = f.specs.find((x) => !x.aggregates)!;
+    expect(rows).toMatchObject({ source: 'fact_invoices' });
+    expect(rows.select).toContain('open_amount');
   });
 });

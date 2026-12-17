@@ -1,5 +1,5 @@
 import { columnFormat, formatValue, humanize, isNumericType, type ColumnInfo, type OrderBy, type Scalar, type ValueFormat } from '@dbx-widgets/core';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 
 export interface DataTableProps {
   columns: ColumnInfo[];
@@ -18,6 +18,10 @@ export interface DataTableProps {
   renderCell?: (column: ColumnInfo, value: Scalar) => ReactNode | undefined;
   caption?: string;
   className?: string;
+  /** The scroll area (a list watches it to load more as it scrolls). */
+  scrollRef?: Ref<HTMLDivElement>;
+  /** Rendered inside the scroll area after the table (a list's load-more sentinel). */
+  after?: ReactNode;
 }
 
 /** Presentational table; React escapes all text content. */
@@ -25,7 +29,7 @@ export function DataTable(p: DataTableProps) {
   const visible = p.columns.map((c, i) => ({ c, i })).filter(({ c }) => !p.hidden?.has(c.name));
   const fmtOpts = { locale: p.locale, currency: p.currency };
   return (
-    <div className={`dbx-scroll${p.className ? ` ${p.className}` : ''}`}>
+    <div ref={p.scrollRef} className={`dbx-scroll${p.className ? ` ${p.className}` : ''}`}>
       <table>
         {p.caption ? <caption className="dbx-sr-only">{p.caption}</caption> : null}
         <thead>
@@ -84,6 +88,7 @@ export function DataTable(p: DataTableProps) {
           })}
         </tbody>
       </table>
+      {p.after}
     </div>
   );
 }

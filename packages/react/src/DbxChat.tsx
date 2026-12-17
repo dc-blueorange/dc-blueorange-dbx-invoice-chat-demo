@@ -24,8 +24,8 @@ type Note = { text: string; canFetchMore: boolean };
 
 /**
  * Ask questions about the data the dbx components in the same DbxProvider have loaded. Each
- * component sends what it displays; paged tables send their first 20 pages (fetched through the
- * normal query route), and "Fetch 20 more pages" extends that. The proxy's /chat route never runs a
+ * component sends what it displays; lists send their first 20 batches, and at least every row they
+ * have loaded (fetched through the normal query route), and "Fetch more rows" extends that. The proxy's /chat route never runs a
  * query; requests for other data get a fixed reply. Answers are rendered as plain text.
  */
 export function DbxChat({ placeholder = 'Ask about the data on this page', onAnswer, ...common }: DbxChatProps) {
@@ -82,7 +82,7 @@ export function DbxChat({ placeholder = 'Ask about the data on this page', onAns
     return id;
   };
 
-  /** Fetch the chat data for `n` pages and show what it covers (also warms the tables' caches). */
+  /** Fetch the chat data for `n` batches and show what it covers (also warms the lists' caches). */
   const refreshCoverage = useCallback(
     async (n: number) => {
       const controller = new AbortController();
@@ -206,7 +206,7 @@ export function DbxChat({ placeholder = 'Ask about the data on this page', onAns
           <span className="dbx-chat-btns">
             {note.canFetchMore ? (
               <button type="button" className="dbx-btn" data-action="more" disabled={Boolean(pending || fetching)} onClick={fetchMore}>
-                {fetching ? 'Fetching…' : `Fetch ${CHAT_PAGES} more pages`}
+                {fetching ? 'Fetching…' : 'Fetch more rows'}
               </button>
             ) : null}
             <button

@@ -43,8 +43,8 @@ async function ask(text: string) {
   });
 }
 
-describe('DbxChat with paged tables', () => {
-  it('sends the first 20 pages, shows coverage, and fetches 20 more on request', async () => {
+describe('DbxChat with scrolling lists', () => {
+  it('sends the first 20 batches, shows coverage, and fetches 20 more on request', async () => {
     const { client, chat, specs } = makeClient(100);
     render(
       <DbxProvider client={client}>
@@ -66,21 +66,21 @@ describe('DbxChat with paged tables', () => {
     expect(specs.length).toBe(before);
 
     await act(async () => {
-      fireEvent.click(screen.getByText('Fetch 20 more pages'));
+      fireEvent.click(screen.getByText('Fetch more rows'));
     });
     await screen.findByText('Answers use data from 1 widget on this page. All invoices: 80 of 100 rows.');
     await act(async () => {
-      fireEvent.click(screen.getByText('Fetch 20 more pages'));
+      fireEvent.click(screen.getByText('Fetch more rows'));
     });
     await screen.findByText('Answers use data from 1 widget on this page.');
-    expect(screen.queryByText('Fetch 20 more pages')).toBeNull();
+    expect(screen.queryByText('Fetch more rows')).toBeNull();
     await ask('all?');
     await waitFor(() => expect(chat).toHaveBeenCalledTimes(3));
     expect(chat.mock.calls[2]![0].context[0]!.rows).toHaveLength(100);
     expect(chat.mock.calls[2]![0].context[0]!.summary).toMatch(/^All 100 rows provided\./);
   });
 
-  it('paging the table keeps the chat rows cached', async () => {
+  it('scrolling the list keeps the chat rows cached', async () => {
     const { client, chat, specs } = makeClient(100);
     render(
       <DbxProvider client={client}>
@@ -94,7 +94,7 @@ describe('DbxChat with paged tables', () => {
     const chunks = () => specs.filter((s) => !s.aggregates && s.offset !== undefined && (s.limit ?? 0) > 3).length;
     const before = chunks();
     await act(async () => {
-      fireEvent.click(screen.getByText('Next ›'));
+      fireEvent.click(screen.getByText('Load more'));
     });
     await screen.findByText('INV-2');
     await ask('q2');
@@ -102,7 +102,7 @@ describe('DbxChat with paged tables', () => {
     expect(chunks()).toBe(before);
   });
 
-  it('Clear goes back to 20 pages', async () => {
+  it('Clear goes back to 20 batches', async () => {
     const { client, chat } = makeClient(100);
     render(
       <DbxProvider client={client}>
@@ -113,7 +113,7 @@ describe('DbxChat with paged tables', () => {
     await screen.findByText('INV-0');
     await ask('q');
     await act(async () => {
-      fireEvent.click(await screen.findByText('Fetch 20 more pages'));
+      fireEvent.click(await screen.findByText('Fetch more rows'));
     });
     await screen.findByText(/80 of 100 rows/);
     await act(async () => {
@@ -168,12 +168,12 @@ describe('DbxPicker', () => {
 });
 
 describe('sixth review fixes', () => {
-  it('paging while the chat rows load describes the page now on screen, not the one paged away from', async () => {
+  it('sorting while the chat rows load describes the list now on screen, not the one sorted away from', async () => {
     const { client } = makeClient(100);
     const plain = client.query;
     let release!: () => void;
     let gate: Promise<void> | null = null;
-    // Hold the chat fetch (the screen asks for a page plus one row).
+    // Hold the chat fetch (the list asks for a batch plus one row).
     client.query = vi.fn(async (spec: QuerySpec, o?: { signal?: AbortSignal }) => {
       if (gate && !spec.aggregates && (spec.limit ?? 0) > 3) await gate;
       return plain(spec, o);
@@ -193,9 +193,9 @@ describe('sixth review fixes', () => {
     gate = new Promise((r) => (release = () => r()));
     const pending = collect(20);
     await act(async () => {
-      fireEvent.click(screen.getByText('Next ›'));
+      fireEvent.click(screen.getByRole('button', { name: /Invoice #/ }));
     });
-    await screen.findByText('INV-2');
+    await waitFor(() => expect(screen.getByRole('columnheader', { name: /Invoice #/ }).getAttribute('aria-sort')).toBe('ascending'));
     gate = null;
     let items: ChatData[] = [];
     await act(async () => {
@@ -204,8 +204,8 @@ describe('sixth review fixes', () => {
     });
     expect(items).toHaveLength(1);
     expect(items[0]!.snapshot.rows).toHaveLength(40);
-    expect(items[0]!.snapshot.summary).toContain('On screen: page 2 (rows 3–4).');
-    expect(items[0]!.onScreen!.rows.map((r) => r[0])).toEqual(['INV-2', 'INV-3']);
+    expect(items[0]!.snapshot.summary).toContain('The list on screen has loaded rows 1–2.');
+    expect(items[0]!.snapshot.summary).toContain('Sorted by Invoice # ascending.');
   });
 });
 
@@ -231,7 +231,7 @@ describe('sixth review fixes: picker', () => {
 });
 
 describe('seventh review fixes', () => {
-  it('a chat fetch that fails after the table paged falls back to the page on screen now', async () => {
+  it('a chat fetch that fails after the list sorted falls back to the rows on screen now', async () => {
     const { client } = makeClient(100);
     const plain = client.query;
     let release!: () => void;
@@ -257,11 +257,11 @@ describe('seventh review fixes', () => {
     await screen.findByText('INV-0');
     gate = new Promise((r) => (release = () => r()));
     const pending = collect(20);
-    // The screen's page query (a page plus one row) isn't held; the chat's row query is, then fails.
+    // The list's first batch (a batch plus one row) isn't held; the chat's row query is, then fails.
     await act(async () => {
-      fireEvent.click(screen.getByText('Next ›'));
+      fireEvent.click(screen.getByRole('button', { name: /Invoice #/ }));
     });
-    await screen.findByText('INV-2');
+    await waitFor(() => expect(screen.getByRole('columnheader', { name: /Invoice #/ }).getAttribute('aria-sort')).toBe('ascending'));
     let items: ChatData[] = [];
     await act(async () => {
       release();
@@ -269,6 +269,6 @@ describe('seventh review fixes', () => {
     });
     expect(items).toHaveLength(1);
     expect(items[0]!.coverage?.failed).toBe(true);
-    expect(items[0]!.snapshot.rows.map((r) => r[0])).toEqual(['INV-2', 'INV-3']);
+    expect(items[0]!.snapshot.summary).toContain('Sorted by Invoice # ascending.');
   });
 });

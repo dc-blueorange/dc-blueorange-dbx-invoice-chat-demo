@@ -22,7 +22,7 @@ import {
 import { useMemo } from 'react';
 import { useDbxQuery, useDbxSnapshot } from './context.js';
 import { DataTable } from './DataTable.js';
-import { PagedTable } from './DbxTable.js';
+import { ListTable } from './DbxTable.js';
 import { Frame, StateMessage, type CommonProps } from './frame.js';
 
 function StatusBadge({ value }: { value: Scalar }) {
@@ -47,7 +47,7 @@ export function DbxInvoiceList({ source, status, customer, filters, pageSize, co
   const c = useMemo(() => invoiceColumns(columns), [JSON.stringify(columns)]); // eslint-disable-line react-hooks/exhaustive-deps
   const config = invoiceListTable({ source, columns: c, status, customer, filters, pageSize: pageSize ?? DEFAULT_PAGE_SIZE });
   return (
-    <PagedTable
+    <ListTable
       {...common}
       config={config}
       formats={invoiceFormats(c)}
