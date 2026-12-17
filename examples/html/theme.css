@@ -106,8 +106,9 @@ a:hover { color: var(--plum); }
 
 /*
  * Intro band: deep navy with a photo fading in on the right, left-aligned white text, a short
- * yellow rule, then a large light heading. Photo: "Smiling Man in Black Suit Going Up on Stairs",
- * https://www.pexels.com/photo/7446953/, used under the Pexels license (free to use and modify).
+ * yellow rule, then a large light heading. Photo: "Black and White Photo of a Person Going Up the
+ * Stairs", https://www.pexels.com/photo/14535115/, used under the Pexels license (free to use and
+ * modify); a motion blur was added to the walking figure.
  */
 .hero {
   --hero-bg: #072535;
@@ -118,7 +119,7 @@ a:hover { color: var(--plum); }
   color: #ffffff;
 }
 .hero::before, .hero::after { content: ""; position: absolute; top: 0; bottom: 0; right: 0; z-index: -1; }
-.hero::before { width: 58%; background: url("hero-suit.jpg") 50% 22% / cover no-repeat; }
+.hero::before { width: 64%; background: url("hero-stairs.jpg") 62% 6% / cover no-repeat; }
 .hero::after {
   left: 0;
   background: linear-gradient(90deg, var(--hero-bg) 42%, rgba(7, 37, 53, 0.82) 58%, rgba(7, 37, 53, 0.2) 100%);
@@ -196,7 +197,7 @@ pre {
   .site-bar, .hero, main { padding-left: 16px; padding-right: 16px; }
   .site-bar { gap: 16px; }
   .hero { padding-top: 40px; padding-bottom: 36px; min-height: 0; }
-  .hero::before { width: 100%; background-position: 70% 20%; }
+  .hero::before { width: 100%; background-position: 60% 10%; }
   .hero::after { background: rgba(7, 37, 53, 0.8); }
   .mode { margin-left: 0; }
 }
