@@ -77,6 +77,8 @@ export class DbxTable extends DbxElement {
   #client: unknown;
   /** Set while a sort header reloads: the data is unchanged, so the cached column types stay. */
   #navigating = false;
+  /** Set when only presentation changed (heading, theme, locale, currency, formats): the cached rows stay. */
+  #restyle = false;
   #list: ListRender | undefined;
   /** The batch being loaded, if any (one at a time); aborted by a full reload. */
   #more: AbortController | undefined;
@@ -85,6 +87,7 @@ export class DbxTable extends DbxElement {
 
   protected override onAttributeChange(name: string): void {
     if (CONFIG_ATTRIBUTES.has(name)) this.state = { ...INITIAL_TABLE_STATE };
+    else if (name !== 'endpoint') this.#restyle = true;
   }
 
   override disconnectedCallback(): void {
@@ -185,8 +188,12 @@ export class DbxTable extends DbxElement {
     // sort or configuration starts from the top.
     const same = !this.#navigating && prev && JSON.stringify([prev.cfg, prev.state]) === JSON.stringify([cfg, state]);
     const keep = same ? { rows: prev.view.rows.length, scrollTop: prev.scroll.scrollTop } : undefined;
-    // A reload other than sorting (refresh(), new filters or endpoint) may change the data: start over.
-    if (!this.#navigating || client !== this.#client) this.#rows.reset();
+    // A sort, or a presentation change to the same list, reuses the cached data (re-rendered from the
+    // rows already loaded, with no queries). Anything else (refresh(), new filters, a new client or
+    // endpoint) may change the data: start over.
+    const restyle = this.#restyle && same;
+    this.#restyle = false;
+    if (!(this.#navigating || restyle) || client !== this.#client) this.#rows.reset();
     this.#navigating = false;
     this.#client = client;
     const got = await this.#rows.get((spec, o) => client.query(spec, o), cfg, state.sort, Math.max(nextListCount(cfg, 0), Math.min(keep?.rows ?? 0, MAX_LIST_ROWS)), signal);

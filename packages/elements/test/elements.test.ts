@@ -186,9 +186,14 @@ describe('<dbx-table>', () => {
     await el.refresh();
     expect(rowsNow()).toBe(6);
     expect(rowSpecs(f.specs).at(-1)).toMatchObject({ offset: 0, limit: 7 }); // refetched from scratch, as many rows
+    // Presentation changes re-render from the rows already loaded, with no queries.
+    const sent = f.specs.length;
     el.setAttribute('heading', 'Invoices');
     await flush(8);
+    el.setAttribute('theme', 'dark');
+    await flush(8);
     expect(rowsNow()).toBe(6);
+    expect(f.specs.length).toBe(sent);
     shadow(el).querySelector<HTMLButtonElement>('th button')!.click();
     await flush(8);
     expect(rowsNow()).toBe(2);

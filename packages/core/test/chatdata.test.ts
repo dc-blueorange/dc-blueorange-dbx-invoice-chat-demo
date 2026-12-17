@@ -507,9 +507,10 @@ describe('fifth review fixes', () => {
   it('an aborted caller does not fail another caller waiting on the same column probe', async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
+    let probeSignal: AbortSignal | undefined;
     const query: QueryFn = async (spec, o) => {
       if (spec.limit === 1) {
-        expect(o?.signal).toBeUndefined(); // the shared probe carries no caller's signal
+        probeSignal = o?.signal;
         await gate;
       }
       if (spec.aggregates) return { columns: [{ name: 'n', type: 'LONG' }], rows: [[3]], truncated: false };
@@ -521,8 +522,37 @@ describe('fifth review fixes', () => {
     const b = cache.get(query, { source: 't' }, { column: 'id', dir: 'desc' }, 2);
     first.abort();
     await expect(a).rejects.toThrow();
+    expect(probeSignal!.aborted).toBe(false); // still wanted by the other caller
     release();
     await expect(b).resolves.toMatchObject({ total: 3 });
+  });
+
+  it('cancels a shared probe and count once every caller has given up, and starts them again later', async () => {
+    const signals: AbortSignal[] = [];
+    let hang = true;
+    const query: QueryFn = (spec, o) => {
+      if (hang && (spec.limit === 1 || spec.aggregates)) {
+        signals.push(o!.signal!);
+        return new Promise(() => {});
+      }
+      if (spec.aggregates) return Promise.resolve({ columns: [{ name: 'n', type: 'LONG' }], rows: [[3]], truncated: false });
+      return Promise.resolve({ columns: [{ name: 'id', type: 'LONG' }], rows: [[1], [2], [3]].slice(0, spec.limit), truncated: false });
+    };
+    const cache = new TableRowCache();
+    const x = new AbortController();
+    const y = new AbortController();
+    const p1 = cache.get(query, { source: 't' }, null, 2, x.signal);
+    const p2 = cache.get(query, { source: 't' }, { column: 'id', dir: 'asc' }, 2, y.signal);
+    await Promise.resolve();
+    x.abort();
+    await expect(p1).rejects.toThrow();
+    expect(signals.every((s) => !s.aborted)).toBe(true);
+    y.abort();
+    await expect(p2).rejects.toThrow();
+    expect(signals.length).toBeGreaterThan(0);
+    expect(signals.every((s) => s.aborted)).toBe(true);
+    hang = false;
+    await expect(cache.get(query, { source: 't' }, null, 2)).resolves.toMatchObject({ total: 3, rows: [[1], [2]] });
   });
 
   it('a source that ignores OFFSET still stops at the rows asked for', async () => {
@@ -565,6 +595,27 @@ describe('fifth review fixes', () => {
     expect(order.length).toBeLessThan(4); // done before the chat's last chunks
     await chat;
     expect(order).toEqual(['0+51', '51+500', '551+500', '1051+450']);
+  });
+
+  it('counts once per source and filters (not per sort), and retries a failed count once per call', async () => {
+    const { query, calls } = source(5_000);
+    const counts = () => calls.filter((c) => c.aggregates && !c.groupBy).length;
+    const cache = new TableRowCache();
+    await cache.get(query, cfg, null, 50);
+    await cache.get(query, cfg, { column: 'i', dir: 'asc' }, 50);
+    await cache.get(query, cfg, { column: 'i', dir: 'desc' }, 50);
+    expect(counts()).toBe(1);
+    cache.reset();
+    await cache.get(query, cfg, null, 50);
+    expect(counts()).toBe(2); // a reset (refresh) counts again
+
+    const failing = source(5_000, { failCount: true });
+    const c2 = new TableRowCache();
+    const got = await c2.get(failing.query, cfg, null, 1_500); // three chunks, one count attempt
+    expect(got.total).toBeNull();
+    expect(failing.calls.filter((c) => c.aggregates && !c.groupBy)).toHaveLength(1);
+    await c2.get(failing.query, cfg, null, 1_600);
+    expect(failing.calls.filter((c) => c.aggregates && !c.groupBy)).toHaveLength(2); // retried by the next call
   });
 
   it('a table whose columns all sort is still fetched in chunks', async () => {

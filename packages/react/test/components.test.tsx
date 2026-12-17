@@ -265,6 +265,8 @@ describe('DbxTable', () => {
     const f = installFetch(source());
     render(<DbxTable source="s" orderBy="a sideways" />);
     expect((await screen.findByRole('alert')).textContent).toContain('invalid direction');
+    // The error is final, not a list still loading: not dimmed or busy.
+    expect(screen.getByRole('alert').closest('[aria-busy]')!.getAttribute('aria-busy')).toBe('false');
     expect(f.specs).toHaveLength(0);
   });
 

@@ -247,7 +247,8 @@ export function ListTable({ config, formats, labels, hidden, wrap, emptyMessage 
   }
   // While a new list loads the previous rows are still on screen (dimmed), but they belong to the old
   // sort, filters or props: report nothing until the new rows arrive.
-  const busy = list.loading || list.key !== listKey;
+  // Invalid props never load: the error shown is final, not a stale list.
+  const busy = !configError && (list.loading || list.key !== listKey);
   currentChat.current = !busy && snapshot?.rows.length ? (chatData ?? null) : null;
   useDbxSnapshot(busy ? null : snapshot, snapshot?.rows.length ? chatData : undefined);
   return (

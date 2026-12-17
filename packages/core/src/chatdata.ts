@@ -122,11 +122,15 @@ export class TableRowCache {
   #epoch = 0;
   #state: RowState | undefined;
   /** Column types, kept across sorts (same source, columns and epoch). */
-  #types: { key: string; promise: Promise<ColumnTypes> } | undefined;
+  #types = new Map<string, Shared<ColumnTypes>>();
+  /** Row counts, kept across sorts (same source, filters and epoch): sorting can't change them. */
+  #counts = new Map<string, Shared<number | null>>();
 
   /** Forget the cached rows and column types (call when the table reloads: refresh, new client or endpoint). */
   reset(): void {
     this.#epoch++;
+    this.#types.clear();
+    this.#counts.clear();
   }
 
   get(query: QueryFn, cfg: TableConfig, sort: OrderBy | null, count: number, signal?: AbortSignal): Promise<TableRows> {
@@ -136,9 +140,11 @@ export class TableRowCache {
       this.#state = { key, order: undefined, columns: [], rows: [], done: false, total: null, totalKnown: false, loose: false, firstEdge: null, queue: Promise.resolve() };
     }
     const state = this.#state;
+    // A failed count is retried once per call, not before every chunk of it.
+    const call = { counted: false };
     // One chunk per turn in the queue; a call that needs more rows queues again.
     const step = (): Promise<TableRows> => {
-      const run = state.queue.catch(() => undefined).then(() => this.#get(state, query, base, count, signal));
+      const run = state.queue.catch(() => undefined).then(() => this.#get(state, query, base, count, call, signal));
       state.queue = run;
       return run.then((got) => got ?? step());
     };
@@ -147,30 +153,34 @@ export class TableRowCache {
 
   /**
    * The column types for `base` (one probe per source, columns and epoch; a failed probe is retried).
-   * The probe is shared, so it runs without any one caller's signal: each caller stops waiting on its
-   * own abort, and an aborted caller never fails the others.
+   * Shared by every caller (see `share`).
    */
   #columnTypes(query: QueryFn, base: QuerySpec, signal?: AbortSignal): Promise<ColumnTypes> {
     const key = `${this.#epoch}|${JSON.stringify([base.source, base.select ?? null])}`;
-    if (this.#types?.key !== key) {
-      const promise = query({ ...base, limit: 1 }).then((res) => {
+    return share(this.#types, key, signal, (s) =>
+      query({ ...base, limit: 1 }, { signal: s }).then((res) => {
         // Only names the query validator accepts (a column like "Amount USD" would fail every chunk).
         const sortable = res.columns.filter((c) => SORTABLE.test(c.type.trim()) && isIdentifier(c.name)).map((c) => c.name);
         return { sortable, allSortable: sortable.length === res.columns.length };
-      });
-      const entry = { key, promise };
-      this.#types = entry;
-      promise.catch(() => {
-        if (this.#types === entry) this.#types = undefined;
-      });
-    }
-    return untilAborted(this.#types!.promise, signal);
+      }),
+    );
+  }
+
+  /**
+   * COUNT(*) for `base`'s source and filters, shared by every sort of them (one per epoch; see
+   * `share`). A failed count (null) is forgotten, so a later call retries it.
+   */
+  #total(query: QueryFn, base: QuerySpec, signal?: AbortSignal): Promise<number | null> {
+    const key = `${this.#epoch}|${JSON.stringify([base.source, base.filters ?? null])}`;
+    return share(this.#counts, key, signal, (s) => countRows(query, base, s), (n) => n !== null);
   }
 
   /** Fetch at most one chunk toward `count` rows; null when another chunk is needed. */
-  async #get(st: RowState, query: QueryFn, base: QuerySpec, count: number, signal?: AbortSignal): Promise<TableRows | null> {
+  async #get(st: RowState, query: QueryFn, base: QuerySpec, count: number, call: { counted: boolean }, signal?: AbortSignal): Promise<TableRows | null> {
     signal?.throwIfAborted();
-    const totalPromise = st.totalKnown ? null : countRows(query, base, signal);
+    // Started first so it runs alongside the probe and the rows query.
+    const totalPromise = st.totalKnown || call.counted ? null : this.#total(query, base, signal);
+    call.counted = true;
     totalPromise?.catch(() => undefined); // awaited below; don't report it unhandled if a row fetch throws first
     if (!st.order && !st.done && st.rows.length <= count) {
       // Learn the column types to build the tie-breakers: unsortable types (MAP, VARIANT, …) must stay
@@ -212,24 +222,68 @@ export class TableRowCache {
   }
 }
 
-/** `promise`, or an AbortError as soon as `signal` aborts (the work behind `promise` carries on). */
-function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(signal.reason);
+/** A query several callers wait on, cancelled once all of them have given up. */
+interface Shared<T> {
+  promise: Promise<T>;
+  controller: AbortController;
+  waiters: number;
+  settled: boolean;
+}
+
+/**
+ * Join (or start) the shared query `key` in `map`. It runs with its own signal, so one caller
+ * aborting never fails the others: that caller alone gets an AbortError. When every caller has
+ * aborted before it finishes, the query is aborted too (and forgotten). A caller without a signal
+ * never gives up. A result `keep` rejects, or a failure, is forgotten so the next caller retries.
+ */
+function share<T>(map: Map<string, Shared<T>>, key: string, signal: AbortSignal | undefined, start: (signal: AbortSignal) => Promise<T>, keep: (v: T) => boolean = () => true): Promise<T> {
+  let entry = map.get(key);
+  if (!entry) {
+    const controller = new AbortController();
+    const e: Shared<T> = { promise: start(controller.signal), controller, waiters: 0, settled: false };
+    e.promise.then(
+      (v) => {
+        e.settled = true;
+        if (!keep(v) && map.get(key) === e) map.delete(key);
+      },
+      () => {
+        e.settled = true;
+        if (map.get(key) === e) map.delete(key);
+      },
+    );
+    map.set(key, e);
+    entry = e;
+  }
+  const e = entry;
+  e.waiters++;
+  if (!signal) return e.promise;
+  if (signal.aborted) {
+    leave(map, key, e);
+    return Promise.reject(signal.reason);
+  }
   return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
+    const onAbort = () => {
+      leave(map, key, e);
+      reject(signal.reason);
+    };
     signal.addEventListener('abort', onAbort, { once: true });
-    promise.then(
+    e.promise.then(
       (v) => {
         signal.removeEventListener('abort', onAbort);
         resolve(v);
       },
-      (e: unknown) => {
+      (err: unknown) => {
         signal.removeEventListener('abort', onAbort);
-        reject(e);
+        reject(err);
       },
     );
   });
+}
+
+function leave<T>(map: Map<string, Shared<T>>, key: string, e: Shared<T>): void {
+  if (--e.waiters > 0 || e.settled) return;
+  e.controller.abort();
+  if (map.get(key) === e) map.delete(key);
 }
 
 /** COUNT(*) with the table's filters; null if the count query fails (coverage then shows no total). */
