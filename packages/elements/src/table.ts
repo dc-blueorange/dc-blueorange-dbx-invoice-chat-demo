@@ -165,9 +165,11 @@ export class DbxTable extends DbxElement {
     const visible = this.snapshot();
     if (!visible || !this.lastView || !visible.rows.length) return visible ? { snapshot: visible } : null;
     const cfg = this.tableConfig();
+    // The page and sort the visible rows belong to: paging during the fetch must not pair them with another page.
+    const state = this.state;
     // Paged far past the row cap: send what is on screen rather than rows the user isn't looking at.
-    if (visiblePageBeyondChatRows(this.state.page, cfg.pageSize)) return { snapshot: visible };
-    const sort = this.state.sort ?? cfg.orderBy?.[0] ?? null;
+    if (visiblePageBeyondChatRows(state.page, cfg.pageSize)) return { snapshot: visible };
+    const sort = state.sort ?? cfg.orderBy?.[0] ?? null;
     const client = this.getClientInstance();
     if (client !== this.#chatClient) {
       this.#chatClient = client;
@@ -175,12 +177,16 @@ export class DbxTable extends DbxElement {
     }
     let got;
     try {
-      got = await this.#chatRows.get((spec, o) => client.query(spec, o), cfg, this.state.sort, chatRowCount(pages, cfg.pageSize, this.state.page), signal);
+      got = await this.#chatRows.get((spec, o) => client.query(spec, o), cfg, state.sort, chatRowCount(pages, cfg.pageSize, state.page), signal);
     } catch (err) {
       signal?.throwIfAborted();
       if (isAbortError(err)) throw err;
       return fallbackChatData(visible);
     }
+    // The table paged, sorted or reloaded while fetching: the visible rows and page read above no
+    // longer match the screen. Start again from what is shown now (nothing while it loads); after
+    // paging, the rows just fetched are still cached.
+    if (this.state !== state || this.snapshot() !== visible) return this.chatData(pages, signal);
     const labels = this.labels();
     const cells = tableCells({ columns: got.columns, rows: got.rows, formats: this.formats(), labels, hidden: this.hiddenColumns(cfg), ...this.formatOptions });
     return tableChatData({
@@ -191,7 +197,8 @@ export class DbxTable extends DbxElement {
       rows: cells.rows,
       total: got.total,
       hasMore: got.hasMore,
-      page: this.state.page,
+      ...(got.capped ? { capped: true } : {}),
+      page: state.page,
       pageSize: cfg.pageSize ?? DEFAULT_PAGE_SIZE,
       sort,
       filters: cfg.filters,

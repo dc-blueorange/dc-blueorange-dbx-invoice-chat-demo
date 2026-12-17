@@ -5,6 +5,11 @@ function readCustomer(): string {
   return new URLSearchParams(location.search).get('customer') ?? '';
 }
 
+/** The id as a number when that's exact; an id beyond 2^53 stays text (a number would round it to another customer). */
+function customerValue(id: string): string | number {
+  return /^-?\d+$/.test(id) && Number.isSafeInteger(Number(id)) ? Number(id) : id;
+}
+
 /** One customer (ship-to customer_id): balances, charts, every invoice and payment, and a chat about them. */
 export function CustomerView() {
   const [customer, setCustomer] = useState<string>(readCustomer);
@@ -23,7 +28,7 @@ export function CustomerView() {
       <DbxPicker heading="Customer" source="customers" valueColumn="customer_id" labelColumn="customer_name" placeholder="Choose a customer…" value={customer} onChange={choose} />
       {customer ? (
         // key: a new customer starts with fresh components (no invoice selected, tables on page 1).
-        <CustomerData key={customer} id={Number.isNaN(Number(customer)) ? customer : Number(customer)} />
+        <CustomerData key={customer} id={customerValue(customer)} />
       ) : (
         <div className="empty" role="status">
           Choose a customer to see their invoices, payments and balances.

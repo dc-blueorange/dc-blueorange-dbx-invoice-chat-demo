@@ -315,3 +315,35 @@ describe('<dbx-picker>', () => {
     expect(specs.length).toBe(n);
   });
 });
+
+describe('fifth review fixes', () => {
+  it('paging while the chat rows load describes the page now on screen, not the one paged away from', async () => {
+    let release!: () => void;
+    let gate: Promise<void> | null = null;
+    installFetch(async (spec: QuerySpec) => {
+      if (spec.aggregates) return result([['n', 'LONG']], [[100]]);
+      // Hold the chat fetch (the screen asks for a page plus one row).
+      if (gate && (spec.limit ?? 0) > 3) await gate;
+      const offset = spec.offset ?? 0;
+      const n = Math.max(0, Math.min(spec.limit ?? 100, 100 - offset));
+      return result(
+        [['invoice_id', 'LONG'], ['invoice_number', 'STRING'], ['customer_name', 'STRING'], ['status', 'STRING']],
+        Array.from({ length: n }, (_, k) => [offset + k, `INV-${offset + k}`, 'Acme', 'Open']),
+      );
+    });
+    const list = await mount('dbx-invoice-list', { heading: 'Invoices', 'page-size': '2' });
+    gate = new Promise((r) => (release = () => r()));
+    const pending = list.chatData(20);
+    await flush();
+    shadow(list).querySelector<HTMLButtonElement>('[data-action="next"]')!.click();
+    await flush();
+    expect(list.snapshot()?.rows.map((r) => r[0])).toEqual(['INV-2', 'INV-3']);
+    gate = null;
+    release();
+    const d = (await pending)!;
+    expect(d.snapshot.rows).toHaveLength(40);
+    expect(d.snapshot.summary).toContain('On screen: page 2 (rows 3–4).');
+    expect(d.onScreenDiffers).toBe(false);
+    expect(d.onScreen!.rows.map((r) => r[0])).toEqual(['INV-2', 'INV-3']);
+  });
+});

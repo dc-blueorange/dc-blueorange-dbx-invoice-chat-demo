@@ -118,7 +118,8 @@
         view.replaceChildren(); // removing the widgets also takes them out of the chat
         return;
       }
-      const value = Number.isNaN(Number(id)) ? id : Number(id);
+      // An id beyond 2^53 would be rounded as a number: keep it as text (sent as a STRING parameter, cast for the comparison).
+      const value = /^-?\d+$/.test(id) && Number.isSafeInteger(Number(id)) ? Number(id) : id;
       if (!view.childElementCount) {
         // First customer: set the filters before the widgets connect, so they never query unfiltered.
         const content = template.content.cloneNode(true);
